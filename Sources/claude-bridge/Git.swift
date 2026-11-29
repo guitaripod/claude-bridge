@@ -1,5 +1,13 @@
 import Foundation
 
+/// The conversation whose write an uncommitted change is (see ``EditLedger``).
+struct GitOwner: Encodable, Sendable, Equatable {
+    var sessionID: String
+    var title: String
+    /// The conversation's turn is open right now.
+    var active: Bool
+}
+
 /// One path the working tree disagrees with the index or the commit about.
 ///
 /// The two status letters are kept apart because they answer different questions: `index` is what
@@ -27,6 +35,8 @@ struct GitChange: Encodable, Sendable {
     /// The count stopped early — the directory holds at least that many. A row that says "5,000"
     /// about a `node_modules` is a lie a bounded walk has to admit to.
     var containsAtLeast: Bool = false
+    /// The conversation whose write this is, when it can be traced.
+    var owner: GitOwner?
 }
 
 struct GitCommitSummary: Encodable, Sendable {
@@ -63,6 +73,9 @@ struct GitSnapshot: Encodable, Sendable {
     /// tree is smaller than it is.
     var truncated: Bool = false
     var changedTotal: Int = 0
+    /// The bridge looked for whose each change is. True with no `owner` on a change means it
+    /// looked and could not trace it; false means it could not look.
+    var ownersTraced: Bool = false
 }
 
 struct GitPatch: Encodable, Sendable {

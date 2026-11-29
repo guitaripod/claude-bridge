@@ -231,10 +231,12 @@ registerTerminalRoutes(router, hall: terminalHall) { id in
     if let directory = await store.get(id)?.directory { return directory }
     return await index.session(id)?.directory
 }
+let editLedger = EditLedger(root: URL(fileURLWithPath: projectsDir))
+Task { await editLedger.warm() }
 registerRoutes(
     router, store: store, index: index, watcher: watcher, updater: updater, auth: auth,
     permissions: permissions, hub: hub, observer: observer, defaults: machineDefaults, hasAuth: !password.isEmpty || tailnetGate != nil,
-    projectsDir: projectsDir, tickets: fileTickets,
+    projectsDir: projectsDir, tickets: fileTickets, edits: editLedger,
     waitMax: Double(env("BRIDGE_WAIT_MAX", "10800")) ?? 10800)
 let workLedger = WorkLedger(
     root: URL(fileURLWithPath: projectsDir),

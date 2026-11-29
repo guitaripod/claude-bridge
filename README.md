@@ -273,7 +273,7 @@ identity when the gate is on — see Security.
 | GET | `/sessions/:id/agents/:agentID` | — | `SubagentTranscript` — that subagent's own messages |
 | GET | `/search` | `?q=`, `?limit=` | full-transcript search across every session on the machine, subagent sidecars included; honest about what it didn't get to (`truncated`) |
 | GET | `/analytics` | `?days=` | the whole machine's usage ledger: every transcript priced turn by turn — totals, per-day series, models, projects, tools, compactions, records |
-| GET | `/git` | `?dir=` or `?session=` | `GitSnapshot` — branch, upstream drift, porcelain-v2 status with per-file numstat, recent commits, and any merge/rebase left half-done |
+| GET | `/git` | `?dir=` or `?session=` | `GitSnapshot` — branch, upstream drift, porcelain-v2 status with per-file numstat, recent commits, any merge/rebase left half-done, and whose each change is (`owner`: the chat that wrote it, `ownersTraced`) |
 | GET | `/git/diff` | `?path=`, `?staged=`, `?dir=`/`?session=` | `GitPatch` for one file |
 | GET | `/git/commit` | `?hash=`, `?dir=`/`?session=` | `GitCommitDetail` via show + numstat |
 | GET | `/work` | `?since=`, `?limit=`, `?session=`, `?hash=` | `WorkAnswer` — every commit this machine's conversations made, newest first, each with its conversation, the paths it changed, whether a remote has it and the tag it shipped in; joined from the transcripts' commit commands and the repositories' logs, with nothing written into a repository |
@@ -598,6 +598,15 @@ and `/git/commit` serve one file's patch and one commit's detail. The directory 
 `?dir=` or `?session=`'s working directory. Nothing stages, commits, pulls or pushes: a change
 made from a phone is a change nobody reviewed on the machine that has to live with it. A
 directory outside version control says so.
+
+Several chats often share one checkout, so a changed path carries the chat whose write it is
+when that can be traced (`owner`: `sessionID`, `title`, `active`). The transcripts say it: a file
+belongs to the chat whose file edit of that very file was running when it was last written, and
+failing that to the only chat whose shell command named the file while it was written. The last
+two weeks of edits and commands are read once at start (a few seconds, in the background) and
+only what is appended after that. `ownersTraced` is false until that first reading is done, and
+true with no `owner` on a path means the path was looked for and not found, which is what a file
+written by a person, a build, or an agent the bridge does not host reads as.
 
 `GET /work` answers the other question a repository can: which conversation made which commit.
 Nothing is written into a repository to know it, no trailer, note or hook. Every `git commit` a

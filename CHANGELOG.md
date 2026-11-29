@@ -4,6 +4,11 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.43.0 — 2026-11-29
+
+- The repository says whose each uncommitted change is. When several chats share one checkout, `GET /git` now names, for every changed file it can, the chat that wrote it and whether that chat is working right now, so Tailscode can show this chat's changes apart from another chat's before anyone commits. It is read from the transcripts on the machine: a chat's file edit of that very file, or the only chat whose shell command named the file while it was being written. A file written by a person, a build or an agent this bridge does not host is reported as not traced rather than guessed. Nothing is written into the repository.
+- Finding which chat made a commit answers in a second after a restart instead of ten, and the bridge reads its transcripts' list about fifty times faster on Linux, which every look at what shipped and every repository read now does every few seconds.
+
 ## 1.42.1 — 2026-11-29
 
 - A chat can be found by what it shipped: `GET /work` answers every commit this machine's conversations made, each with the conversation that made it, the files it changed, whether a remote has it and the tag it shipped in. Nothing is written into a repository to know this. The bridge reads the commands each conversation ran from the transcripts already on disk and joins them to the commits its repositories hold, by the commit's subject and its time, so it works for history from before this release and for commits made quietly. The first read of a machine's history takes about ten seconds in the background at start; after that an answer takes a few hundredths of a second. It shows in the Tailscode builds that follow this release; older apps never ask.

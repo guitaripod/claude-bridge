@@ -139,7 +139,7 @@ actor WorkLedger {
         since: Date?, limit: Int, session: String?, hash: String?, agents: [Session],
         published: @Sendable (String) async -> (id: String, title: String, directory: String?)?
     ) async -> WorkAnswer {
-        if let scan = ensureScan() { await Self.wait(for: scan, atMost: Self.patience) }
+        if let scan = ensureScan() { await PassWait.wait(for: scan, atMost: Self.patience) }
         let complete = passes > 0 && scanning == nil
         let known = (commands + Self.commands(in: agents)).sorted { $0.startedAt < $1.startedAt }
         var found: [WorkCommit] = []
@@ -175,14 +175,6 @@ actor WorkLedger {
             scanned: files.count, complete: complete)
     }
 
-    private static func wait(for scan: Task<Void, Never>, atMost seconds: TimeInterval) async {
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { await scan.value }
-            group.addTask { try? await Task.sleep(for: .seconds(seconds)) }
-            await group.next()
-            group.cancelAll()
-        }
-    }
 
     /// Reads whatever the transcripts gained since the last look. One pass at a time, and not more
     /// often than every few seconds: a question asked while a pass runs waits for that pass.
@@ -325,6 +317,45 @@ actor WorkLedger {
     }
 }
 
+/// Waiting for a pass over the transcripts, but never longer than a question can wait.
+///
+/// A task group cannot do this: leaving one waits for every child, and a child awaiting another
+/// task's value does not end when it is cancelled, so the group would wait for the whole pass
+/// whatever the limit said. The pass goes on either way; only the asker stops waiting.
+enum PassWait {
+    private final class Latch: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Void, Never>?
+
+        func arm(_ continuation: CheckedContinuation<Void, Never>) {
+            lock.withLock { self.continuation = continuation }
+        }
+
+        func open() {
+            let waiting = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+                defer { continuation = nil }
+                return continuation
+            }
+            waiting?.resume()
+        }
+    }
+
+    static func wait(for pass: Task<Void, Never>, atMost seconds: TimeInterval) async {
+        let latch = Latch()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            latch.arm(continuation)
+            Task {
+                await pass.value
+                latch.open()
+            }
+            Task {
+                try? await Task.sleep(for: .seconds(seconds))
+                latch.open()
+            }
+        }
+    }
+}
+
 /// Reading commit commands out of transcripts.
 enum WorkScan {
     struct Pass: Sendable {
@@ -355,9 +386,7 @@ enum WorkScan {
         for transcript in transcripts(under: root) {
             let path = transcript.url.path
             var state = files[path] ?? WorkLedger.FileState(offset: 0, open: [:])
-            guard
-                let size = (try? transcript.url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
-            else { continue }
+            let size = transcript.size
             if size < state.offset { state = WorkLedger.FileState(offset: 0, open: [:]) }
             guard size > state.offset || files[path] == nil else { continue }
             if files[path] == nil { pass.changed = true }
@@ -438,7 +467,7 @@ enum WorkScan {
 
     /// The line's own time, read from its bytes: a tool's answer can be megabytes of output, and
     /// decoding all of it to learn when it arrived is the one cost here that would be felt.
-    private static func timestamp(in line: UnsafeRawBufferPointer) -> Date? {
+    static func timestamp(in line: UnsafeRawBufferPointer) -> Date? {
         let key = "\"timestamp\":\""
         guard let base = line.baseAddress, let found = offset(of: key, in: line) else { return nil }
         let start = found + key.utf8.count
@@ -451,11 +480,11 @@ enum WorkScan {
         return TranscriptParser.parseTimestamp(text)
     }
 
-    private static func contains(_ line: UnsafeRawBufferPointer, _ word: String) -> Bool {
+    static func contains(_ line: UnsafeRawBufferPointer, _ word: String) -> Bool {
         offset(of: word, in: line) != nil
     }
 
-    private static func offset(of word: String, in line: UnsafeRawBufferPointer) -> Int? {
+    static func offset(of word: String, in line: UnsafeRawBufferPointer) -> Int? {
         var word = word
         return word.withUTF8 { offset(of: UnsafeRawBufferPointer($0), in: line) }
     }
@@ -537,51 +566,95 @@ enum WorkScan {
         }
     }
 
-    private struct Transcript {
+    struct Transcript {
         let url: URL
         let session: String
         let modifiedAt: Date
+        let size: Int
     }
 
     /// Every transcript, newest first, a subagent's filed under the conversation that sent it: a
     /// subagent is never a chat of its own, so what it committed is its conversation's work.
-    private static func transcripts(under root: URL) -> [Transcript] {
-        let manager = FileManager.default
-        guard
-            let projects = try? manager.contentsOfDirectory(
-                at: root, includingPropertiesForKeys: [.isDirectoryKey],
-                options: .skipsHiddenFiles)
-        else { return [] }
+    ///
+    /// Read with `readdir` and `stat` rather than Foundation's resource values: on Linux those
+    /// cost a second for the four thousand transcripts of a machine that has been used, against
+    /// twenty milliseconds, and a pass runs every few seconds while anyone is asking.
+    static func transcripts(under root: URL) -> [Transcript] {
         var found: [Transcript] = []
-        for project in projects {
-            guard
-                let entries = try? manager.contentsOfDirectory(
-                    at: project,
-                    includingPropertiesForKeys: [.contentModificationDateKey, .isDirectoryKey],
-                    options: .skipsHiddenFiles)
-            else { continue }
-            for entry in entries {
-                let name = entry.deletingPathExtension().lastPathComponent
+        for project in entries(of: root.path) where project.facts.isDirectory {
+            for entry in entries(of: project.path) {
+                let name = (entry.name as NSString).deletingPathExtension
                 guard UUID(uuidString: name) != nil else { continue }
-                if entry.pathExtension == "jsonl" {
-                    found.append(Transcript(url: entry, session: name, modifiedAt: modified(entry)))
-                } else if let walker = manager.enumerator(
-                    at: entry, includingPropertiesForKeys: [.contentModificationDateKey],
-                    options: [.skipsHiddenFiles])
-                {
-                    for case let url as URL in walker where url.pathExtension == "jsonl" {
-                        found.append(
-                            Transcript(url: url, session: name, modifiedAt: modified(url)))
-                    }
+                if entry.facts.isDirectory {
+                    collect(under: entry.path, session: name, into: &found, depth: 0)
+                } else if entry.name.hasSuffix(".jsonl") {
+                    found.append(transcript(entry, session: name))
                 }
             }
         }
         return found.sorted { $0.modifiedAt > $1.modifiedAt }
     }
 
-    private static func modified(_ url: URL) -> Date {
-        (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-            ?? .distantPast
+    private static func collect(
+        under path: String, session: String, into found: inout [Transcript], depth: Int
+    ) {
+        guard depth < 6 else { return }
+        for entry in entries(of: path) {
+            if entry.facts.isDirectory {
+                collect(under: entry.path, session: session, into: &found, depth: depth + 1)
+            } else if entry.name.hasSuffix(".jsonl") {
+                found.append(transcript(entry, session: session))
+            }
+        }
+    }
+
+    private static func transcript(_ entry: Entry, session: String) -> Transcript {
+        Transcript(
+            url: URL(fileURLWithPath: entry.path), session: session,
+            modifiedAt: entry.facts.modified, size: entry.facts.size)
+    }
+
+    struct Facts {
+        let modified: Date
+        let size: Int
+        let isDirectory: Bool
+    }
+
+    private struct Entry {
+        let name: String
+        let path: String
+        let facts: Facts
+    }
+
+    static func facts(_ path: String) -> Facts? {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        #if canImport(Darwin)
+            let time = info.st_mtimespec
+        #else
+            let time = info.st_mtim
+        #endif
+        return Facts(
+            modified: Date(
+                timeIntervalSince1970: Double(time.tv_sec) + Double(time.tv_nsec) / 1_000_000_000),
+            size: Int(info.st_size), isDirectory: (info.st_mode & S_IFMT) == S_IFDIR)
+    }
+
+    /// A directory's entries with their facts, hidden ones left out.
+    private static func entries(of path: String) -> [Entry] {
+        guard let directory = opendir(path) else { return [] }
+        defer { closedir(directory) }
+        var found: [Entry] = []
+        while let entry = readdir(directory) {
+            let name = withUnsafePointer(to: entry.pointee.d_name) {
+                String(cString: UnsafeRawPointer($0).assumingMemoryBound(to: CChar.self))
+            }
+            guard !name.hasPrefix(".") else { continue }
+            let full = path + "/" + name
+            guard let facts = facts(full) else { continue }
+            found.append(Entry(name: name, path: full, facts: facts))
+        }
+        return found
     }
 }
 

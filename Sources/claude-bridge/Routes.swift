@@ -240,7 +240,7 @@ func registerRoutes(
     watcher: TranscriptWatcher, updater: UpdateService, auth: AuthService,
     permissions: MachinePermissionService, hub: Hub,
     observer: ObserverLoop, defaults: MachineDefaults, hasAuth: Bool, projectsDir: String,
-    tickets: FileTickets, waitMax: TimeInterval = 10800
+    tickets: FileTickets, edits: EditLedger? = nil, waitMax: TimeInterval = 10800
 ) {
     @Sendable func adoptIfNeeded(_ id: String) async {
         guard await store.get(id) == nil, let discovered = await index.session(id) else { return }
@@ -825,8 +825,13 @@ func registerRoutes(
         guard let directory = await gitDirectory(request) else {
             return jsonResponse(["error": "directory required"], status: .badRequest)
         }
+        guard let snapshot = Git.snapshot(directory: directory) else {
+            return jsonResponse(GitSnapshot(root: directory, repo: false))
+        }
+        guard let edits else { return jsonResponse(snapshot) }
         return jsonResponse(
-            Git.snapshot(directory: directory) ?? GitSnapshot(root: directory, repo: false))
+            await EditOwners.stamp(
+                snapshot, ledger: edits, store: store, index: index, observer: observer))
     }
 
     router.get("git/diff") { request, _ in
