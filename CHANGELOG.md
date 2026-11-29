@@ -4,6 +4,10 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.41.1 — 2026-11-29
+
+- Stop stops a turn the agent started on its own. When background work finishes, Claude Code carries on by itself, and pressing Stop in that turn used to say it had stopped while the agent kept going. Now it is interrupted like any other turn.
+
 ## 1.41.0 — 2026-11-28
 
 - Google Antigravity, from any Tailscode: the machine's Agents list now offers it by name. It uses the `agy` already on the machine when there is one (1.5.0 or newer, the first that speaks ACP; an older copy is passed over), and otherwise adding it downloads Google's CLI from its own releases, checked against the digest published beside it. You sign in from your phone: the machine runs Antigravity's own paste-a-code sign-in, hands you the link and takes the code back. A Gemini API key works as the other way in.

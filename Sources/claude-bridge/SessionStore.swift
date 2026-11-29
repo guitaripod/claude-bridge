@@ -742,6 +742,7 @@ actor SessionStore {
             return
         }
         let pid = await process.pid
+        processPIDs[id] = (ObjectIdentifier(process), pid)
         guard !stoppedTurns.contains(id) else {
             closeTurn(id, fallback: nil)
             return
@@ -905,6 +906,11 @@ actor SessionStore {
     private func beginUnsolicitedTurn(_ id: String) {
         guard let session = sessions[id] else { return }
         inFlight.insert(id)
+        if let process = processes[id], let known = processPIDs[id],
+            known.process == ObjectIdentifier(process)
+        {
+            turnProcessIDs[id] = known.pid
+        }
         let turnClaudeID = session.claudeSessionID ?? id
         retainRunnerTurn(turnClaudeID)
         journal.turns[id] = TurnRecord(
@@ -1987,6 +1993,10 @@ actor SessionStore {
     }
 
     private var turnProcessIDs: [String: Int32] = [:]
+    /// The process id of each conversation's process, kept across its turns: a turn the CLI starts
+    /// by itself is on that process from its first line, and Stop reads the turn's process id to
+    /// know the prompt has reached it.
+    private var processPIDs: [String: (process: ObjectIdentifier, pid: Int32)] = [:]
 
     private func registerTurnProcess(_ id: String, pid: Int32) {
         turnProcessIDs[id] = pid

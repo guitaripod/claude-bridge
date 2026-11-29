@@ -107,6 +107,16 @@ private struct StdinClaude {
                             $P '%s\\n' '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"it finished"}}}'
                             $P '%s\\n' '{"type":"result","subtype":"success","is_error":false}' ) &
                           ;;
+                        *wakes*)
+                          ( sleep 0.4
+                            rm -f "\(stop)"
+                            $P '%s\\n' '{"type":"system","subtype":"task_notification","task_id":"w1","status":"completed","summary":"slept"}'
+                            $P '%s\\n' '{"type":"system","subtype":"init","session_id":"persist-session"}'
+                            $P '%s\\n' '{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text"}}}'
+                            touch "\(root.appendingPathComponent("woke").path)"
+                            sleep 4
+                            [ -f "\(stop)" ] || $P '%s\\n' '{"type":"result","subtype":"success","is_error":false}' ) &
+                          ;;
                         *stray*)
                           ( sleep 0.3; $P '%s\\n' '{"type":"result","subtype":"success","is_error":false}' ) &
                           ;;
@@ -548,6 +558,24 @@ struct PersistentProcessTests {
         _ = await store.send(session.id, request: SendRequest(text: "two"))
         await waitUntil { await assistantTexts(store, session.id).count == 2 }
         #expect(await assistantTexts(store, session.id).last == "answer")
+        #expect(fake.starts == 1)
+    }
+
+    @Test("Stop interrupts a turn the CLI started by itself when background work finished")
+    func stopReachesAnUnsolicitedTurn() async throws {
+        let fake = try StdinClaude()
+        defer { fake.cleanUp() }
+        let store = makeStore(fake)
+        let session = await store.create(CreateRequest(directory: fake.root.path))
+
+        _ = await store.send(session.id, request: SendRequest(text: "it wakes later"))
+        await waitUntil { FileManager.default.fileExists(atPath: fake.root.appendingPathComponent("woke").path) }
+        await waitUntil { await store.hasQueuedOrRunningTurn(session.id) }
+        let result = await store.abortTurn(session.id)
+        #expect(result.stopped)
+        await waitUntil(.seconds(2)) { await !store.hasQueuedOrRunningTurn(session.id) }
+        #expect(await !store.hasQueuedOrRunningTurn(session.id))
+        #expect(FileManager.default.fileExists(atPath: fake.root.appendingPathComponent("stop").path))
         #expect(fake.starts == 1)
     }
 
