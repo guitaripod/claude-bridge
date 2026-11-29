@@ -236,6 +236,11 @@ registerRoutes(
     permissions: permissions, hub: hub, observer: observer, defaults: machineDefaults, hasAuth: !password.isEmpty || tailnetGate != nil,
     projectsDir: projectsDir, tickets: fileTickets,
     waitMax: Double(env("BRIDGE_WAIT_MAX", "10800")) ?? 10800)
+let workLedger = WorkLedger(
+    root: URL(fileURLWithPath: projectsDir),
+    stateURL: storeURL.deletingLastPathComponent().appendingPathComponent("work-ledger.json"))
+registerWorkRoutes(router, ledger: workLedger, store: store, index: index, observer: observer)
+Task { await workLedger.warm() }
 startExternalIdleSweep(index: index, store: store)
 await store.devicePusher.setNewsCheck { id, kind, since in
     await store.stillNews(id, kind: kind, since: since)

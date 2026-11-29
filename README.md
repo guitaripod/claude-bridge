@@ -276,6 +276,7 @@ identity when the gate is on — see Security.
 | GET | `/git` | `?dir=` or `?session=` | `GitSnapshot` — branch, upstream drift, porcelain-v2 status with per-file numstat, recent commits, and any merge/rebase left half-done |
 | GET | `/git/diff` | `?path=`, `?staged=`, `?dir=`/`?session=` | `GitPatch` for one file |
 | GET | `/git/commit` | `?hash=`, `?dir=`/`?session=` | `GitCommitDetail` via show + numstat |
+| GET | `/work` | `?since=`, `?limit=`, `?session=`, `?hash=` | `WorkAnswer` — every commit this machine's conversations made, newest first, each with its conversation, the paths it changed, whether a remote has it and the tag it shipped in; joined from the transcripts' commit commands and the repositories' logs, with nothing written into a repository |
 | GET | `/commands` | `?directory=` | `[AgentCommand]` — slash commands a headless turn will resolve |
 | GET | `/usage` | — | Claude plan rate-limit gauges (session / week / Opus) read from the CLI's own accounting |
 | GET | `/usage/grok` | — | Grok quota gauges, when a Grok key is configured |
@@ -597,6 +598,19 @@ and `/git/commit` serve one file's patch and one commit's detail. The directory 
 `?dir=` or `?session=`'s working directory. Nothing stages, commits, pulls or pushes: a change
 made from a phone is a change nobody reviewed on the machine that has to live with it. A
 directory outside version control says so.
+
+`GET /work` answers the other question a repository can: which conversation made which commit.
+Nothing is written into a repository to know it, no trailer, note or hook. Every `git commit` a
+conversation ran is in its transcript with the time it ran, and every commit is in the log with
+its subject and the time it was written, so the two are joined: a commit belongs to the
+conversation whose command names its subject, and failing that to the only conversation
+committing in that repository at that second (`sure` is false for those). A rebase or an amend
+moves a commit's time and keeps its subject, so it is still placed. Each row carries the commit,
+its conversation's id and title, the paths it changed, whether a remote has it (`pushed`, absent
+for a repository with no remote) and the nearest tag that holds it (`release`). Transcripts are
+read once and the reading is kept beside the session store (`work-ledger.json`), so only what a
+conversation appended is read again; `complete` is false while the first pass over a machine's
+history is still running.
 
 ## Configuration
 

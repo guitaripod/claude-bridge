@@ -4,6 +4,10 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.42.0 — 2026-11-29
+
+- A chat can be found by what it shipped: `GET /work` answers every commit this machine's conversations made, each with the conversation that made it, the files it changed, whether a remote has it and the tag it shipped in. Nothing is written into a repository to know this. The bridge reads the commands each conversation ran from the transcripts already on disk and joins them to the commits its repositories hold, by the commit's subject and its time, so it works for history from before this release and for commits made quietly. The first read of a machine's history takes about ten seconds in the background at start; after that an answer takes a few hundredths of a second. It shows in the Tailscode builds that follow this release; older apps never ask.
+
 ## 1.41.1 — 2026-11-29
 
 - Stop stops a turn the agent started on its own. When background work finishes, Claude Code carries on by itself, and pressing Stop in that turn used to say it had stopped while the agent kept going. Now it is interrupted like any other turn.
