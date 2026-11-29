@@ -270,6 +270,12 @@ struct Assembler {
     /// of its summary written so far on every `compacting` status it repeats, and a status with a
     /// count above zero can only be the progress of an attempt that is already under way: one
     /// arriving after the result would otherwise tell a client a second compaction had begun.
+    ///
+    /// A status that is neither `compacting` nor a result ends an open attempt with nothing to
+    /// show for it. The CLI says `compacting` the moment it starts waiting on a summary it began
+    /// writing in the background, and when that summary is not used it goes back to a bare
+    /// status and carries on with the turn: no result and no boundary follow, so the compaction
+    /// would stay open on every client until the turn ended, however long that is.
     private mutating func ingestCompactionStatus(
         _ object: [String: Any], emit: (BridgeEvent) -> Void
     ) {
@@ -298,6 +304,8 @@ struct Assembler {
             owed = nil
             compactionMetadata = nil
             emit(.compaction(phase: "started", error: nil))
+        } else {
+            closeOpenCompaction(stopped: true, emit: emit)
         }
     }
 

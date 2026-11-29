@@ -118,6 +118,31 @@ struct CompactionLifecycleTests {
         #expect(error == Assembler.unfinishedCompaction)
     }
 
+    @Test("A summary waited on and then not used ends with a bare status, and that ends it")
+    func aBareStatusClosesTheCompaction() {
+        let bare: [String: Any] = ["type": "system", "subtype": "status", "status": NSNull()]
+        let requesting: [String: Any] = ["type": "system", "subtype": "status", "status": "requesting"]
+        let ran = run([Self.status(), Self.status(), bare, requesting, bare, Self.result])
+        #expect(phases(ran.events) == ["started", "finished"])
+        #expect(seams(ran.events).isEmpty)
+        #expect(!ran.assembler.didCompact)
+
+        let resumed = run([Self.status(), requesting, Self.status(chars: 0), Self.succeeded, Self.boundary])
+        #expect(phases(resumed.events) == ["started", "finished", "started", "finished"])
+        #expect(seams(resumed.events).count == 1)
+    }
+
+    @Test("The bare status a real compaction finishes with is still one finish")
+    func theResultsOwnStatusIsOneFinish() {
+        let finish: [String: Any] = [
+            "type": "system", "subtype": "status", "status": NSNull(), "compact_result": "success",
+        ]
+        let bare: [String: Any] = ["type": "system", "subtype": "status", "status": NSNull()]
+        let ran = run([Self.status(chars: 0), finish, Self.boundary, bare, Self.result])
+        #expect(phases(ran.events) == ["started", "finished"])
+        #expect(seams(ran.events).count == 1)
+    }
+
     @Test("A process that dies mid-compaction closes it the same way, and a stop only clears it")
     func aTurnCutShortClosesTheCompaction() {
         var cut = run([Self.status(chars: 0)])

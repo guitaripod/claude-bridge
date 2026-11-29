@@ -4,6 +4,10 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.43.1 — 2026-11-29
+
+- "Compacting…" no longer stays on screen for the rest of a turn that did not compact. Claude Code now writes a summary in the background and, partway through a turn, can announce it is compacting while it waits for that summary, then carry on without using it. The bridge took that announcement for a compaction and never heard it end, so the card and its clock kept running until the turn finished. The moment Claude Code goes back to work, the compaction is over.
+
 ## 1.43.0 — 2026-11-29
 
 - The repository says whose each uncommitted change is. When several chats share one checkout, `GET /git` now names, for every changed file it can, the chat that wrote it and whether that chat is working right now, so Tailscode can show this chat's changes apart from another chat's before anyone commits. It is read from the transcripts on the machine: a chat's file edit of that very file, or the only chat whose shell command named the file while it was being written. A file written by a person, a build or an agent this bridge does not host is reported as not traced rather than guessed. Nothing is written into the repository.
