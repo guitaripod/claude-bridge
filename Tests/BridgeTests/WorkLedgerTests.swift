@@ -60,6 +60,8 @@ struct WorkCommitCommandTests {
         #expect(WorkScan.fold("A-b_C 1.2") == "abc12")
         #expect(WorkScan.fold(String(repeating: "a", count: 9000)).count == WorkScan.foldLimit)
         #expect(!WorkScan.says("abc", ""))
+        #expect(WorkScan.says("aab", "ab") && WorkScan.says("xxabc", "abc") && !WorkScan.says("ab", "abc"))
+        #expect(WorkScan.says("aaaaab", "aab") && !WorkScan.says("aaaaa", "aab"))
     }
 }
 

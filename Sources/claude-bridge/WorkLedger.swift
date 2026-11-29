@@ -2,6 +2,8 @@ import Foundation
 
 #if canImport(Glibc)
     import Glibc
+#elseif canImport(Musl)
+    import Musl
 #elseif canImport(Darwin)
     import Darwin
 #endif
@@ -438,10 +440,8 @@ enum WorkScan {
     /// decoding all of it to learn when it arrived is the one cost here that would be felt.
     private static func timestamp(in line: UnsafeRawBufferPointer) -> Date? {
         let key = "\"timestamp\":\""
-        guard let base = line.baseAddress,
-            let found = key.withCString({ memmem(base, line.count, $0, key.utf8.count) })
-        else { return nil }
-        let start = base.distance(to: UnsafeRawPointer(found)) + key.utf8.count
+        guard let base = line.baseAddress, let found = offset(of: key, in: line) else { return nil }
+        let start = found + key.utf8.count
         guard start < line.count,
             let quote = memchr(base + start, 0x22, min(40, line.count - start))
         else { return nil }
@@ -452,8 +452,31 @@ enum WorkScan {
     }
 
     private static func contains(_ line: UnsafeRawBufferPointer, _ word: String) -> Bool {
-        guard let base = line.baseAddress, line.count >= word.utf8.count else { return false }
-        return word.withCString { memmem(base, line.count, $0, word.utf8.count) != nil }
+        offset(of: word, in: line) != nil
+    }
+
+    private static func offset(of word: String, in line: UnsafeRawBufferPointer) -> Int? {
+        var word = word
+        return word.withUTF8 { offset(of: UnsafeRawBufferPointer($0), in: line) }
+    }
+
+    /// Where a run of bytes first occurs in another, by the two calls every C library has: the
+    /// next place the first byte stands, then a comparison there. `memmem` would say it in one,
+    /// and the library a release is linked against statically does not offer it.
+    static func offset(of needle: UnsafeRawBufferPointer, in haystack: UnsafeRawBufferPointer) -> Int? {
+        guard let hay = haystack.baseAddress, let word = needle.baseAddress, needle.count > 0,
+            haystack.count >= needle.count
+        else { return nil }
+        let first = Int32(word.load(as: UInt8.self))
+        let last = haystack.count - needle.count
+        var from = 0
+        while from <= last {
+            guard let hit = memchr(hay + from, first, last - from + 1) else { return nil }
+            let at = hay.distance(to: UnsafeRawPointer(hit))
+            if memcmp(hit, word, needle.count) == 0 { return at }
+            from = at + 1
+        }
+        return nil
     }
 
     /// A shell command that commits: `git`, then `commit` as a word of its own before the command
@@ -509,10 +532,7 @@ enum WorkScan {
         var needle = key
         return haystack.withUTF8 { text in
             needle.withUTF8 { word in
-                guard let base = text.baseAddress, let sought = word.baseAddress,
-                    text.count >= word.count, word.count > 0
-                else { return false }
-                return memmem(base, text.count, sought, word.count) != nil
+                offset(of: UnsafeRawBufferPointer(word), in: UnsafeRawBufferPointer(text)) != nil
             }
         }
     }
