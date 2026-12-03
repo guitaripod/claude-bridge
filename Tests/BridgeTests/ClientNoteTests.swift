@@ -41,6 +41,14 @@ struct ClientNoteTests {
         #expect(!ClientNote.text.contains("\n"))
         #expect(ClientNote.text.hasPrefix("This session is driven from Tailscode"))
         #expect(ClientNote.text.hasSuffix("so lead with the outcome."))
-        #expect(ClientNote.text.count < 800)
+        #expect(ClientNote.text.count < 1_000)
+    }
+
+    @Test func everyVariantAsksForADraftItCanCopy() {
+        for note in [ClientNote.text, ClientNote.mediaText, ClientNote.agentText] {
+            #expect(!note.contains("\n"))
+            #expect(note.contains("is one fenced block of plain text: no quote marks"))
+            #expect(note.hasSuffix("so lead with the outcome."))
+        }
     }
 }

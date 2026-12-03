@@ -4,6 +4,10 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.43.2 — 2026-12-03
+
+- A reply you are meant to send on — an email, a message, a post — comes as one fenced block with a copy button, instead of a quote whose `>` marks you strip by hand before it is fit to send.
+
 ## 1.43.1 — 2026-11-29
 
 - "Compacting…" no longer stays on screen for the rest of a turn that did not compact. Claude Code now writes a summary in the background and, partway through a turn, can announce it is compacting while it waits for that summary, then carry on without using it. The bridge took that announcement for a compaction and never heard it end, so the card and its clock kept running until the turn finished. The moment Claude Code goes back to work, the compaction is over.

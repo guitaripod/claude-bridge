@@ -9,6 +9,15 @@
 /// carries it, which is why it says the person may be away rather than that they are, and a chat
 /// begun in a terminal gains it only at its next compaction. `BRIDGE_CLIENT_NOTE=0` leaves it off.
 enum ClientNote {
+    /// Anything the person will send somewhere else: a fenced block is the only thing the chat
+    /// view copies whole, and text set as a quote is copied as quotation marks and line prefixes
+    /// they then have to strip.
+    private static let draftRule = """
+        Anything they will send elsewhere — an email, a message, a post — is one fenced block of \
+        plain text: no quote marks, no prefixes, no notes of your own, so one copy is the finished \
+        message.
+        """
+
     /// For an app that shows a picture, a video or a song whose path a reply names
     /// (`X-Client-Features: media-by-path`).
     static let mediaText = """
@@ -18,8 +27,10 @@ enum ClientNote {
         links are tappable and wide tables scroll sideways. Markdown images, raw HTML, Mermaid \
         and LaTeX do not render, and file paths are not tappable. To show the user a picture, a \
         video or an audio file on this machine, write its absolute path in your reply; Tailscode \
-        shows it in the chat. Notifications and the chat list show only the first sentence or \
-        two of your reply, so lead with the outcome.
+        shows it in the chat. \
+        \(draftRule) \
+        Notifications and the chat list show only the first sentence or two of your reply, so lead \
+        with the outcome.
         """
 
     static let text = """
@@ -30,8 +41,10 @@ enum ClientNote {
         and LaTeX do not render, and file paths are not tappable. To show the user an image, \
         open it with your Read tool and name its file in your reply; an image you read without \
         naming it stays out of view. A video or audio file on this machine shows as a player \
-        when your reply names its absolute path. Notifications and the chat list show only the first \
-        sentence or two of your reply, so lead with the outcome.
+        when your reply names its absolute path. \
+        \(draftRule) \
+        Notifications and the chat list show only the first sentence or two of your reply, so lead \
+        with the outcome.
         """
 
     /// For an agent other than Claude Code, read in an app that shows no file by its path: the
@@ -42,8 +55,10 @@ enum ClientNote {
         They may not be at this machine, so do not count on them seeing its terminal, windows or \
         browser. Your replies render as Markdown in a chat view: fenced code gets a copy button, \
         links are tappable and wide tables scroll sideways. Markdown images, raw HTML, Mermaid \
-        and LaTeX do not render, and file paths are not tappable. Notifications and the chat list \
-        show only the first sentence or two of your reply, so lead with the outcome.
+        and LaTeX do not render, and file paths are not tappable. \
+        \(draftRule) \
+        Notifications and the chat list show only the first sentence or two of your reply, so \
+        lead with the outcome.
         """
 
     /// What an agent that takes text at the end of its system prompt is handed as a conversation
