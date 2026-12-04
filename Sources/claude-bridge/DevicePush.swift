@@ -309,6 +309,38 @@ actor DevicePusher {
             collapseID: collapseID, label: "alert", to: loud, about: sessionID)
     }
 
+    /// An agent is waiting on leave to run a tool: news for every device that hears asks, since
+    /// the turn stays open and says nothing more until somebody answers.
+    func pushPermission(sessionID: String, title: String, agent: String, ask: PermissionAsk) async {
+        guard let client, !devices.isEmpty else { return }
+        let now = Date()
+        let loud = devices.values.filter {
+            ($0.rules ?? .standard).hearsAsks && !Self.isQuiet($0, desks: desks, now: now)
+        }
+        guard !loud.isEmpty else { return }
+        let payload: [String: Any] = [
+            "aps": [
+                "alert": [
+                    "title": title.isEmpty ? agent : title,
+                    "subtitle": "\(agent) asks permission",
+                    "body": Self.truncated(ask.title, toBytes: 600),
+                ],
+                "sound": "default",
+                "thread-id": sessionID,
+                "category": "tailscode.permission",
+                "target-content-id": sessionID,
+                "relevance-score": NoticePush.Kind.question.relevance,
+                "interruption-level": NoticePush.Kind.question.interruptionLevel,
+            ],
+            "sessionID": sessionID,
+            "permission": ["id": ask.id, "title": ask.title, "tool": ask.tool ?? "", "offers": ask.offers],
+        ]
+        await fanOut(
+            payload: payload, topic: client.bundleTopic, pushType: "alert", priority: "10",
+            collapseID: Self.truncated("ask:\(sessionID)", toBytes: 64), label: "permission", to: loud,
+            about: sessionID)
+    }
+
     /// A guard an expert keeps started failing: news, since nothing else will say so until somebody
     /// looks. Sent to every device that hears failures, except one whose person is at a desk.
     func pushGuardFlip(expertID: String, expertName: String, guardName: String) async {

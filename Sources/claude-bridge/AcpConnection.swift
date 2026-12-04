@@ -51,6 +51,12 @@ struct AcpSessionFacts: Sendable, Equatable {
     /// under the older `models` key (`gemini-4-neon-xhigh`) beside a model option that names the
     /// models alone. Empty for an agent whose levels are the same for every model.
     var modelEfforts: [String: [String]] = [:]
+    /// The ways of working the agent offers for the session (opencode's build and plan, Oh My
+    /// Pi's default and plan), and the config option that picks one when the agent exposes one
+    /// rather than the older `session/set_mode`.
+    var modes: [Choice] = []
+    var currentMode: String?
+    var modeOption: String?
 
     /// Thinking levels from least to most, as agents spell them.
     static let effortOrder = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
@@ -123,11 +129,53 @@ enum AcpFailure: Error, Sendable, Equatable, CustomStringConvertible {
     }
 }
 
+/// Something an agent asks of the person in the middle of a turn and waits on: leave to run a
+/// tool (`session/request_permission`) or a form to fill in (`elicitation/create`).
+struct AcpAsk: Sendable, Equatable {
+    /// A JSON-RPC request id, which an agent may write as a number or as text.
+    enum ID: Sendable, Hashable {
+        case number(Int)
+        case text(String)
+
+        init?(_ raw: Any?) {
+            if let value = raw as? String {
+                self = .text(value)
+            } else if let value = raw as? NSNumber {
+                self = .number(value.intValue)
+            } else {
+                return nil
+            }
+        }
+
+        var json: Any {
+            switch self {
+            case .number(let value): return value
+            case .text(let value): return value
+            }
+        }
+    }
+
+    static let permission = "session/request_permission"
+    static let form = "elicitation/create"
+
+    var id: ID
+    var method: String
+    /// The request as the agent wrote it, whole: the order of a form's fields is the order of
+    /// the keys in this text, which a decoded object does not keep.
+    var raw: Data
+
+    var params: [String: Any] {
+        let object = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any]
+        return object?["params"] as? [String: Any] ?? [:]
+    }
+}
+
 /// One agent process spoken to over the Agent Client Protocol: JSON-RPC 2.0, one message per line
-/// on stdin and stdout. Requests this bridge sends are correlated by id; requests the agent sends
-/// are answered here — a permission question with its allow option, since the bridge runs agents
-/// with the same trust it gives Claude, and anything else as a method this client does not have;
-/// `session/update` notifications go to the owner in the order they arrived.
+/// on stdin and stdout. Requests this bridge sends are correlated by id; `session/update`
+/// notifications go to the owner in the order they arrived, and so does what the agent asks of
+/// the person, for an owner that takes such asks. For one that does not, a permission question is
+/// answered here with its allow option, since the bridge runs agents with the same trust it gives
+/// Claude, and anything else as a method this client does not have.
 actor AcpConnection {
     struct Launch: Sendable, Equatable {
         var executable: String
@@ -143,6 +191,8 @@ actor AcpConnection {
     private(set) var facts = AcpAgentFacts()
     /// The ACP session this connection is serving, once one was opened or resumed on it.
     private(set) var sessionID: String?
+    /// The slash commands the agent last said it takes, once it has said.
+    private(set) var commands: [AgentCommand]?
 
     private let process = Process()
     private let stdinPipe = Spawning.pipe()
@@ -160,6 +210,8 @@ actor AcpConnection {
     private var replayed: [Data] = []
     private let onUpdate: @Sendable (AcpConnection, Data) async -> Void
     private let onExit: @Sendable (AcpConnection) async -> Void
+    private let onAsk: (@Sendable (AcpConnection, AcpAsk) async -> Void)?
+    private let onWithdrawn: (@Sendable (AcpConnection, AcpAsk.ID) async -> Void)?
 
     static let greetTimeout: Duration = .seconds(240)
     static let sessionTimeout: Duration = .seconds(120)
@@ -167,13 +219,21 @@ actor AcpConnection {
     static let settingTimeout: Duration = .seconds(20)
     static let closeGrace: Duration = .seconds(3)
 
+    /// `onAsk` is handed what the agent asks of the person, to be answered later with
+    /// ``respond(to:result:)``, and `onWithdrawn` hears of an ask the agent took back before
+    /// anybody answered. A connection given neither says it shows no forms and answers a
+    /// permission question itself.
     init(
         launch: Launch, onUpdate: @escaping @Sendable (AcpConnection, Data) async -> Void = { _, _ in },
-        onExit: @escaping @Sendable (AcpConnection) async -> Void = { _ in }
+        onExit: @escaping @Sendable (AcpConnection) async -> Void = { _ in },
+        onAsk: (@Sendable (AcpConnection, AcpAsk) async -> Void)? = nil,
+        onWithdrawn: (@Sendable (AcpConnection, AcpAsk.ID) async -> Void)? = nil
     ) {
         self.launch = launch
         self.onUpdate = onUpdate
         self.onExit = onExit
+        self.onAsk = onAsk
+        self.onWithdrawn = onWithdrawn
     }
 
     func start() throws {
@@ -230,16 +290,20 @@ actor AcpConnection {
     /// its own tools on the machine it is already on. It does say a sign-in can be run in a
     /// terminal, which is the only kind a person on another device can finish: an agent offers
     /// its paste-a-code sign-in to a client that says so and its open-a-browser one otherwise.
+    /// An owner that takes the agent's asks also says it shows forms, which is what makes an
+    /// agent put its questions to the person rather than give up on asking.
     func initialize() async throws -> AcpAgentFacts {
+        var capabilities: [String: Any] = [
+            "fs": ["readTextFile": false, "writeTextFile": false],
+            "terminal": false,
+            "auth": ["terminal": true],
+        ]
+        if onAsk != nil { capabilities["elicitation"] = ["form": [String: Any]()] }
         let data = try await request(
             "initialize",
             [
                 "protocolVersion": 1,
-                "clientCapabilities": [
-                    "fs": ["readTextFile": false, "writeTextFile": false],
-                    "terminal": false,
-                    "auth": ["terminal": true],
-                ],
+                "clientCapabilities": capabilities,
                 "clientInfo": [
                     "name": "claude-bridge", "title": "Tailscode",
                     "version": BridgeVersion.running?.version ?? "dev",
@@ -417,6 +481,24 @@ actor AcpConnection {
         return Self.updated(session, by: data)
     }
 
+    /// Chooses the way of working for the session, through whichever door the agent offered.
+    @discardableResult
+    func setMode(_ mode: String, facts session: AcpSessionFacts) async throws -> AcpSessionFacts {
+        guard let sessionID else { throw AcpFailure.notRunning }
+        var updated = session
+        if let option = session.modeOption {
+            let data = try await request(
+                "session/set_config_option", ["sessionId": sessionID, "configId": option, "value": mode],
+                timeout: Self.settingTimeout)
+            updated = Self.updated(session, by: data)
+        } else {
+            _ = try await request(
+                "session/set_mode", ["sessionId": sessionID, "modeId": mode], timeout: Self.settingTimeout)
+        }
+        updated.currentMode = mode
+        return updated
+    }
+
     @discardableResult
     func setEffort(_ effort: String, facts session: AcpSessionFacts) async throws -> AcpSessionFacts {
         guard let sessionID, let option = session.effortOption else { return session }
@@ -430,7 +512,8 @@ actor AcpConnection {
     /// A session's choices after a setting changed, read from the reply's config options. A reply
     /// that lists none leaves them as they were.
     static func updated(_ session: AcpSessionFacts, by data: Data) -> AcpSessionFacts {
-        guard let fresh = sessionFacts(data, id: session.sessionID), fresh.modelOption != nil || fresh.effortOption != nil
+        guard let fresh = sessionFacts(data, id: session.sessionID),
+            fresh.modelOption != nil || fresh.effortOption != nil || fresh.modeOption != nil
         else { return session }
         var updated = session
         if fresh.modelOption != nil {
@@ -441,6 +524,11 @@ actor AcpConnection {
         updated.effortOption = fresh.effortOption
         updated.efforts = fresh.efforts
         updated.currentEffort = fresh.currentEffort
+        if fresh.modeOption != nil {
+            updated.modeOption = fresh.modeOption
+            updated.modes = fresh.modes
+            updated.currentMode = fresh.currentMode
+        }
         return updated
     }
 
@@ -518,11 +606,17 @@ actor AcpConnection {
         else { return }
         let method = object["method"] as? String
         if let method, object["id"] != nil {
-            answer(object, method: method)
+            await answer(object, method: method, raw: data)
+            return
+        }
+        if method == "$/cancel_request" {
+            let params = object["params"] as? [String: Any]
+            if let id = AcpAsk.ID(params?["requestId"] ?? params?["id"]) { await onWithdrawn?(self, id) }
             return
         }
         if method == "session/update" {
             guard let params = object["params"] as? [String: Any] else { return }
+            if let listed = AgentCommand.listed(in: params) { commands = listed }
             guard let body = try? JSONSerialization.data(withJSONObject: params) else { return }
             if let replaying, params["sessionId"] as? String == replaying {
                 if keepsReplay { replayed.append(body) }
@@ -545,12 +639,41 @@ actor AcpConnection {
         continuation.resume(returning: body)
     }
 
-    /// A request from the agent. A permission question is answered yes, preferring a yes that does
-    /// not outlive this call, so nothing the bridge says is written into the agent's own standing
-    /// rules; every other request is a method this client does not offer.
-    private func answer(_ object: [String: Any], method: String) {
+    /// Answers something the agent asked of the person.
+    func respond(to ask: AcpAsk.ID, result: [String: Any]) {
+        try? write(["jsonrpc": "2.0", "id": ask.json, "result": result])
+    }
+
+    /// Answers a permission question yes, preferring a yes that does not outlive this call, so
+    /// nothing the bridge says is written into the agent's own standing rules.
+    func allow(_ ask: AcpAsk) {
+        guard let chosen = Self.allowOption(ask.params["options"] as? [[String: Any]] ?? []) else {
+            respond(to: ask.id, result: ["outcome": ["outcome": "cancelled"]])
+            return
+        }
+        respond(to: ask.id, result: ["outcome": ["outcome": "selected", "optionId": chosen]])
+    }
+
+    /// Answers an ask nobody can be shown: leave is given, as the bridge has always given it,
+    /// and a form is dismissed.
+    func turnDown(_ ask: AcpAsk) {
+        if ask.method == AcpAsk.permission {
+            allow(ask)
+        } else {
+            respond(to: ask.id, result: ["action": "cancel"])
+        }
+    }
+
+    /// A request from the agent. What it asks of the person goes to an owner that takes asks;
+    /// for any other a permission question is answered yes, and every other request is a method
+    /// this client does not offer.
+    private func answer(_ object: [String: Any], method: String, raw: Data) async {
         let id = object["id"] ?? NSNull()
-        guard method == "session/request_permission" else {
+        if let onAsk, method == AcpAsk.permission || method == AcpAsk.form, let askID = AcpAsk.ID(object["id"]) {
+            await onAsk(self, AcpAsk(id: askID, method: method, raw: raw))
+            return
+        }
+        guard method == AcpAsk.permission else {
             try? write([
                 "jsonrpc": "2.0", "id": id,
                 "error": ["code": -32601, "message": "Method not found: \(method)"],
@@ -647,6 +770,21 @@ actor AcpConnection {
         return facts
     }
 
+    /// The way of working an update says the session moved to, or nil for any other update:
+    /// Oh My Pi names it, opencode sends its options again with the mode among them.
+    static func modeMoved(in params: [String: Any]) -> String? {
+        guard let update = params["update"] as? [String: Any] else { return nil }
+        switch update["sessionUpdate"] as? String {
+        case "current_mode_update":
+            return update["currentModeId"] as? String
+        case "config_option_update":
+            let options = update["configOptions"] as? [[String: Any]] ?? []
+            return options.first { $0["category"] as? String == "mode" }.flatMap { text($0["currentValue"]) }
+        default:
+            return nil
+        }
+    }
+
     static func sessionFacts(_ data: Data, id: String?) -> AcpSessionFacts? {
         let object =
             (try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed))
@@ -665,7 +803,19 @@ actor AcpConnection {
                 facts.effortOption = option["id"] as? String
                 facts.efforts = choices
                 facts.currentEffort = Self.text(option["currentValue"])
+            } else if category == "mode", !choices.isEmpty {
+                facts.modeOption = option["id"] as? String
+                facts.modes = choices
+                facts.currentMode = Self.text(option["currentValue"])
             }
+        }
+        if facts.modes.isEmpty, let modes = object["modes"] as? [String: Any] {
+            facts.modes = (modes["availableModes"] as? [[String: Any]] ?? []).compactMap { mode in
+                guard let id = mode["id"] as? String else { return nil }
+                return AcpSessionFacts.Choice(
+                    id: id, name: mode["name"] as? String ?? id, description: mode["description"] as? String)
+            }
+            facts.currentMode = modes["currentModeId"] as? String
         }
         if facts.models.isEmpty, let models = object["models"] as? [String: Any] {
             let available = models["availableModels"] as? [[String: Any]] ?? []

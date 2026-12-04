@@ -148,6 +148,25 @@ struct Message: Codable, Sendable, Equatable {
     /// Why the answer ended in a failure, in the agent's own words, when it recorded one on the
     /// answer itself: a conversation read from an agent's transcript keeps the failed turn.
     var error: String?
+    /// The question card this message answers, by its call's id, when the person's words went
+    /// to an agent as the answer to what it had asked and not as a prompt of their own.
+    var answers: String?
+}
+
+/// Leave an agent is waiting on to run one tool, put to the person as a card while the turn
+/// stays open: what it wants to do, and which answers it takes.
+struct PermissionAsk: Codable, Sendable, Equatable {
+    /// The answers a card can give. An agent that offers no standing yes takes `always` as once.
+    static let decisions = ["once", "always", "reject"]
+
+    var id: String
+    var title: String
+    /// The tool, named the way its call is named in the transcript.
+    var tool: String?
+    var toolCallID: String?
+    /// Which of ``decisions`` the agent itself offered.
+    var offers: [String]
+    var askedAt: Date
 }
 
 /// The harness's own line in a conversation, said in a shape a client can draw without reading
@@ -256,6 +275,9 @@ struct Session: Codable, Sendable, Equatable {
     /// another's session.
     var agent: String? = nil
     var agentName: String? = nil
+    /// The way of working the agent's conversation is in (opencode's `plan`, `build`), once
+    /// somebody chose one or the agent said which it is in.
+    var mode: String? = nil
     /// The agent's own id for the conversation, so a later process can pick it back up.
     var agentSessionID: String? = nil
     /// The conversation was found in its agent's own list rather than begun through this bridge.
@@ -274,6 +296,9 @@ struct Session: Codable, Sendable, Equatable {
     /// Stamped when a session is served, never stored: the open turn is waiting on Anthropic
     /// between attempts, and why.
     var retry: RetryWait? = nil
+    /// Stamped when a session is served, never stored: what the open turn's agent is waiting
+    /// on the person's leave for.
+    var permissions: [PermissionAsk]? = nil
 
     var summary: SessionSummary {
         SessionSummary(
@@ -484,6 +509,9 @@ struct SendRequest: Codable, Sendable {
     var text: String
     var model: String?
     var effort: String?
+    /// The way of working an agent's conversation goes on in from this message (opencode's
+    /// `plan`, `build`). One of the ids the agent's row lists; anything else is ignored.
+    var mode: String?
     var attachments: [SendAttachment]?
 }
 
@@ -558,6 +586,9 @@ enum BridgeEvent: Codable, Sendable {
     /// dropped them. Always the whole list, so a client that missed a frame is right again after
     /// the next one.
     case chapters([Chapter], revision: Int)
+    /// What the open turn's agent is waiting on the person's leave for. Always the whole list,
+    /// empty once nothing is asked, so a client that missed a frame is right after the next.
+    case permissions([PermissionAsk])
 
     private enum CodingKeys: String, CodingKey {
         case type, message, messageID, delta, tool, status, error, goal, phase, interruption
@@ -565,6 +596,7 @@ enum BridgeEvent: Codable, Sendable {
         case queue, paused
         case retry
         case chapters, revision
+        case permissions
     }
 
     func encode(to encoder: Encoder) throws {
@@ -614,6 +646,9 @@ enum BridgeEvent: Codable, Sendable {
             try c.encode("chapters", forKey: .type)
             try c.encode(chapters, forKey: .chapters)
             try c.encode(revision, forKey: .revision)
+        case .permissions(let asks):
+            try c.encode("permissions", forKey: .type)
+            try c.encode(asks, forKey: .permissions)
         }
     }
 
@@ -656,6 +691,8 @@ enum BridgeEvent: Codable, Sendable {
             self = .chapters(
                 try c.decodeIfPresent([Chapter].self, forKey: .chapters) ?? [],
                 revision: try c.decodeIfPresent(Int.self, forKey: .revision) ?? 0)
+        case "permissions":
+            self = .permissions(try c.decodeIfPresent([PermissionAsk].self, forKey: .permissions) ?? [])
         default: self = .error(try c.decode(String.self, forKey: .error))
         }
     }

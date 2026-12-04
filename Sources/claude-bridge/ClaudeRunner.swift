@@ -467,9 +467,22 @@ struct Assembler {
             }
         case "content_block_stop":
             currentBlock = nil
+        case "tool_input":
+            restateTool(event, emit: emit)
         default:
             break
         }
+    }
+
+    /// A call said again with the name and input it has now. Claude Code announces a call with
+    /// its input; an ACP agent may announce one first and learn what it is handed afterwards, and
+    /// its translator then says so with this.
+    private mutating func restateTool(_ event: [String: Any], emit: (BridgeEvent) -> Void) {
+        guard let id = event["id"] as? String, var call = tools[id] else { return }
+        if let name = event["name"] as? String, !name.isEmpty { call.name = name }
+        if let input = event["input"] as? String { call.input = input }
+        tools[id] = call
+        emit(.toolUpserted(messageID: chunkID(holding: id), call))
     }
 
     /// The CLI writes two different things as a `user` object, told apart by the shape of

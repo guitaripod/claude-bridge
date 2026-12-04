@@ -231,6 +231,16 @@ struct BridgeStatus: Encodable {
     /// themselves are listed and opened here under the ids those agents gave them, for a client
     /// that asks (`X-Client-Features: agent-sessions`).
     var agentSessions = 1
+    /// Protocol version of permission cards: an agent's request for leave to run a tool is held
+    /// for a client that says it shows such cards (`X-Client-Features: permissions`), listed on
+    /// the session and its stream as `permissions`, and answered at
+    /// `POST /sessions/:id/permissions/:ask`.
+    var permissions = 1
+}
+
+/// The answer to a permission card: `once`, `always` or `reject`.
+struct PermissionAnswer: Decodable {
+    var decision: String
 }
 
 struct AuthCodeRequest: Decodable {
@@ -718,6 +728,8 @@ func registerRoutes(
                 session.backgroundStalled = work.stalled
             }
             if live.turnOpen { session.retry = await store.retryWait(for: id) }
+            let asks = await store.heldPermissions(id)
+            if !asks.isEmpty { session.permissions = asks }
             if let partial = await store.liveTurnMessage(id) {
                 session.messages.append(partial)
             } else if let claudeID = session.claudeSessionID,
@@ -1095,6 +1107,24 @@ func registerRoutes(
         await store.clear(id)
         await deleteAgentCopies(copies)
         return jsonResponse(["ok": true])
+    }
+
+    router.post("sessions/:id/permissions/:ask") { request, context in
+        let id = context.parameters.get("id") ?? ""
+        let ask = context.parameters.get("ask") ?? ""
+        guard let body = try? await request.decode(as: PermissionAnswer.self, context: context) else {
+            return jsonResponse(["error": "Say which: once, always or reject."], status: .badRequest)
+        }
+        switch await store.answerPermission(id, ask: ask, decision: body.decision) {
+        case .answered:
+            return jsonResponse(["ok": true])
+        case .unknownDecision:
+            return jsonResponse(["error": "Say which: once, always or reject."], status: .badRequest)
+        case .unknownSession:
+            return jsonResponse(["error": "No such conversation."], status: .notFound)
+        case .unknownAsk:
+            return jsonResponse(["error": "Nothing is asking that any more."], status: .notFound)
+        }
     }
 
     router.post("sessions/:id/abort") { _, context in

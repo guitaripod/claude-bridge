@@ -37,6 +37,10 @@ func registerMachineRoutes(
         return jsonResponse(await agents.report(refreshBrains: refresh))
     }
 
+    router.get("agents/:id/commands") { _, context in
+        jsonResponse(await agents.commands(agentID(context)))
+    }
+
     router.get("agents/registry") { _, _ in
         jsonResponse(await agents.registryRows())
     }

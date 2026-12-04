@@ -56,6 +56,9 @@ struct AgentRecipe: Sendable {
     var signInFirst = false
     /// Whether the machine's list names this agent before anybody added it.
     var featured = false
+    /// Whether the agent asks leave only where the person's own settings for it say to, so that
+    /// what it asks is worth a card.
+    var passesOnPermissions = false
 }
 
 struct AgentKeySpec: Sendable, Codable, Equatable {
@@ -320,7 +323,8 @@ enum AgentRecipes {
             brain: .openAIEnvironment),
         AgentRecipe(
             id: "github-copilot-cli", name: "GitHub Copilot", commands: ["copilot"], args: ["--acp"]),
-        AgentRecipe(id: "opencode", name: "OpenCode", commands: ["opencode"], args: ["acp"]),
+        AgentRecipe(
+            id: "opencode", name: "opencode", commands: ["opencode"], args: ["acp"], passesOnPermissions: true),
         AgentRecipe(
             id: ohMyPi, name: "Oh My Pi", commands: ["omp"], args: ["acp"],
             website: "https://github.com/can1357/oh-my-pi"),
@@ -354,6 +358,12 @@ struct AgentLedger: Codable, Sendable, Equatable {
         /// Whether the agent branches a session of its own (`session/fork`), as it said when
         /// greeted. Absent in a proof taken before the bridge asked.
         var forksSessions: Bool?
+        /// The ways of working the agent offers a session, and the one it starts in. Absent in a
+        /// proof taken before the bridge asked, empty for an agent with one way only.
+        var modes: [AcpSessionFacts.Choice]?
+        var currentMode: String?
+        /// The slash commands the agent said it takes in the session the proof opened.
+        var commands: [AgentCommand]?
     }
 
     struct Installed: Codable, Sendable, Equatable {

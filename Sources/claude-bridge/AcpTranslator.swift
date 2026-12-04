@@ -21,9 +21,19 @@ struct AcpTranslator {
     private var planCount = 0
     private var calls: [String: [String: Any]] = [:]
     private var closed: Set<String> = []
+    /// What each call was last said to be, so a call whose input arrives after it was announced
+    /// is said again only when something changed.
+    private var announced: [String: String] = [:]
     /// Questions put to the person this turn and not answered in it, by call id, each with the
-    /// words of its first question.
-    private var asked: [String: String] = [:]
+    /// words of its questions.
+    private var asked: [String: [String]] = [:]
+    /// The calls that ask the person something, in the order they were announced.
+    private var askedOrder: [String] = []
+    private var formCount = 0
+    /// Forms shown on a card of their own whose question tool the agent has not announced yet.
+    /// Oh My Pi sends the form first and its `ask` call after; that call is the same question,
+    /// so it is not drawn a second time.
+    private var unclaimedForms = 0
     /// What the agent said went wrong in place of an answer, when it says so in the answer's own
     /// text rather than as a failure of the request.
     private(set) var failure: String?
@@ -33,7 +43,7 @@ struct AcpTranslator {
 
     mutating func translate(_ params: [String: Any]) -> [Output] {
         guard let update = params["update"] as? [String: Any],
-            let kind = update["sessionUpdate"] as? String
+            let kind = update["sessionUpdate"] as? String, !Self.isSubagents(update)
         else { return [] }
         switch kind {
         case "agent_message_chunk":
@@ -59,6 +69,13 @@ struct AcpTranslator {
         default:
             return []
         }
+    }
+
+    /// Whether an update is a subagent's own rather than the agent's: opencode sends what a
+    /// subagent thinks, says and runs on its parent's session, marked with the child session it
+    /// came from. None of it is the answer; the call that started the subagent stands for it.
+    private static func isSubagents(_ update: [String: Any]) -> Bool {
+        (update["_meta"] as? [String: Any])?["opencode/child-session"] != nil
     }
 
     /// How the turn ended, as the CLI would have said it. A refusal is the agent declining in so
@@ -134,7 +151,84 @@ struct AcpTranslator {
     /// show one in. The card asks it already, so the words are not said twice.
     private func restatesQuestion(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return asked.values.contains { !$0.isEmpty && trimmed.hasPrefix($0) }
+        return asked.values.contains { questions in
+            guard let first = questions.first, !first.isEmpty else { return false }
+            return trimmed.hasPrefix(first)
+        }
+    }
+
+    /// Puts a form the agent wants filled in on a question card, and answers the card's call
+    /// and the form as that card asks it. A form that belongs to a question tool the agent has
+    /// already called is that call's card, asked in the tool's own words; any other gets a card
+    /// of its own.
+    mutating func ask(_ form: AgentForm, toolCallID: String?) -> (call: String, form: AgentForm, outputs: [Output]) {
+        let open = askedOrder.last { !closed.contains($0) }
+        if let id = [toolCallID, open].compactMap({ $0 }).first(where: { asked[$0] != nil && !closed.contains($0) }) {
+            let words = asked[id] ?? []
+            guard words.count == form.fields.count else {
+                asked[id] = form.fields.map(\.question)
+                return (id, form, restate(id, name: Self.questionTool, input: form.card))
+            }
+            return (id, form.asking(words), [])
+        }
+        formCount += 1
+        let id = "acp-form-\(formCount)-\(UUID().uuidString.prefix(8))"
+        calls[id] = ["toolCallId": id, "name": Self.questionTool]
+        asked[id] = form.fields.map(\.question)
+        askedOrder.append(id)
+        unclaimedForms += 1
+        return (id, form, announce(id, name: Self.questionTool, input: form.card))
+    }
+
+    /// What the agent has said so far of one of this turn's calls, with what a later request
+    /// says of the same call laid over it.
+    func call(_ said: [String: Any]) -> [String: Any] {
+        guard let id = said["toolCallId"] as? String, var known = calls[id] else { return said }
+        for (key, value) in said where !(value is NSNull) { known[key] = value }
+        return known
+    }
+
+    /// Marks a question answered here, so what the agent later says of its call is not said
+    /// again as that call's result.
+    mutating func answered(_ id: String) {
+        closed.insert(id)
+        asked[id] = nil
+    }
+
+    /// The call's first words on the wire: its name and its input, whole.
+    private mutating func announce(_ id: String, name: String, input: [String: Any]) -> [Output] {
+        let inputJSON = Self.json(input)
+        announced[id] = name + inputJSON
+        index += 1
+        block = .none
+        return [
+            .object(
+                Self.stream([
+                    "type": "content_block_start", "index": index,
+                    "content_block": ["type": "tool_use", "id": id, "name": name],
+                ])),
+            .object(
+                Self.stream([
+                    "type": "content_block_delta", "index": index,
+                    "delta": ["type": "input_json_delta", "partial_json": inputJSON],
+                ])),
+            .object(Self.stream(["type": "content_block_stop", "index": index])),
+        ]
+    }
+
+    /// Says a call again when its name or its input is no longer what was announced: an agent
+    /// may announce a call before it knows what the call is handed.
+    private mutating func restate(_ id: String, name: String, input: [String: Any]) -> [Output] {
+        let inputJSON = Self.json(input)
+        guard announced[id] != name + inputJSON else { return [] }
+        announced[id] = name + inputJSON
+        return [.object(Self.stream(["type": "tool_input", "id": id, "name": name, "input": inputJSON]))]
+    }
+
+    private static func json(_ input: [String: Any]) -> String {
+        (try? JSONSerialization.data(withJSONObject: input, options: [.sortedKeys])).map {
+            String(decoding: $0, as: UTF8.self)
+        } ?? "{}"
     }
 
     /// Antigravity reports a request its model refused as a line of the answer and then ends the
@@ -173,29 +267,21 @@ struct AcpTranslator {
         calls[id] = update
         let (name, input) = Self.named(update)
         if name == Self.questionTool {
-            asked[id] = ((input["questions"] as? [[String: Any]])?.first?["question"] as? String) ?? ""
+            guard unclaimedForms == 0 else {
+                unclaimedForms -= 1
+                closed.insert(id)
+                return []
+            }
+            asked[id] = Self.questions(in: input)
+            askedOrder.append(id)
         }
-        let inputJSON =
-            (try? JSONSerialization.data(withJSONObject: input)).map {
-                String(decoding: $0, as: UTF8.self)
-            } ?? "{}"
-        index += 1
-        block = .none
-        var out: [Output] = [
-            .object(
-                Self.stream([
-                    "type": "content_block_start", "index": index,
-                    "content_block": ["type": "tool_use", "id": id, "name": name],
-                ])),
-            .object(
-                Self.stream([
-                    "type": "content_block_delta", "index": index,
-                    "delta": ["type": "input_json_delta", "partial_json": inputJSON],
-                ])),
-            .object(Self.stream(["type": "content_block_stop", "index": index])),
-        ]
+        var out = announce(id, name: name, input: input)
         out += settle(id, update)
         return out
+    }
+
+    private static func questions(in input: [String: Any]) -> [String] {
+        (input["questions"] as? [[String: Any]] ?? []).map { $0["question"] as? String ?? "" }
     }
 
     /// The call's result, once the agent says it finished or failed. A command that ran and
@@ -224,7 +310,13 @@ struct AcpTranslator {
         if !known, Self.named(merged).0 == Self.questionTool { return [] }
         calls[id] = merged
         var out: [Output] = []
-        if !known { out += toolCall(merged.merging(["status": "in_progress"]) { _, new in new }) }
+        if !known {
+            out += toolCall(merged.merging(["status": "in_progress"]) { _, new in new })
+        } else if !closed.contains(id) {
+            let (name, input) = Self.named(merged)
+            if name == Self.questionTool, asked[id] != nil { asked[id] = Self.questions(in: input) }
+            out += restate(id, name: name, input: input)
+        }
         out += settle(id, merged)
         return out
     }
@@ -241,34 +333,18 @@ struct AcpTranslator {
             ]
         }
         let id = "acp-plan-\(planCount)-\(UUID().uuidString.prefix(8))"
-        index += 1
-        block = .none
-        let inputJSON =
-            (try? JSONSerialization.data(withJSONObject: ["todos": todos])).map {
-                String(decoding: $0, as: UTF8.self)
-            } ?? "{}"
         closed.insert(id)
-        return [
-            .object(
-                Self.stream([
-                    "type": "content_block_start", "index": index,
-                    "content_block": ["type": "tool_use", "id": id, "name": "TodoWrite"],
-                ])),
-            .object(
-                Self.stream([
-                    "type": "content_block_delta", "index": index,
-                    "delta": ["type": "input_json_delta", "partial_json": inputJSON],
-                ])),
-            .object(Self.stream(["type": "content_block_stop", "index": index])),
-            .object(Self.toolResult(id: id, output: "Plan updated", failed: false)),
-        ]
+        return announce(id, name: "TodoWrite", input: ["todos": todos])
+            + [.object(Self.toolResult(id: id, output: "Plan updated", failed: false))]
     }
 
     /// A tool call named the way a Claude Code transcript would name the same act, with the input
     /// fields the clients read for it.
     static func named(_ call: [String: Any]) -> (String, [String: Any]) {
         let kind = call["kind"] as? String ?? "other"
-        let title = (call["title"] as? String) ?? ""
+        let own = call["name"] as? String
+        let titled = (call["title"] as? String) ?? ""
+        let title = titled == own ? "" : titled
         let raw = call["rawInput"] as? [String: Any] ?? [:]
         func word(_ keys: String...) -> String? {
             for key in keys {
@@ -279,14 +355,14 @@ struct AcpTranslator {
         let path = ((call["locations"] as? [[String: Any]])?.first?["path"] as? String)
             ?? word("path", "file_path", "Path")
         let diff = (call["content"] as? [[String: Any]])?.first { $0["type"] as? String == "diff" }
-        if let own = Self.harnessTool(call["name"] as? String, raw: raw) { return own }
+        if let known = Self.harnessTool(own, raw: raw) { return known }
         switch kind {
         case "execute":
             let command = word("command", "cmd", "CommandLine") ?? Self.commandFromTitle(title)
             var input: [String: Any] = ["command": command]
             if let summary = word("description", "toolSummary"), !summary.isEmpty {
                 input["description"] = summary
-            } else if !title.isEmpty, title != command {
+            } else if !title.isEmpty, title != command, title != "$ " + command {
                 input["description"] = title
             }
             return ("Bash", input)
@@ -294,6 +370,11 @@ struct AcpTranslator {
             return ("Read", ["file_path": path ?? title])
         case "edit":
             let file = (diff?["path"] as? String) ?? path ?? title
+            let old = word("old_string", "oldString", "oldText", "old_str", "Target")
+            let new = word("new_string", "newString", "newText", "new_str", "Replacement")
+            if old != nil || new != nil {
+                return ("Edit", ["file_path": file, "old_string": old ?? "", "new_string": new ?? ""])
+            }
             if let diff {
                 if diff["oldText"] == nil || diff["oldText"] is NSNull {
                     return ("Write", ["file_path": file, "content": diff["newText"] as? String ?? ""])
@@ -306,12 +387,10 @@ struct AcpTranslator {
                     ]
                 )
             }
-            let old = word("old_string", "oldText", "old_str", "Target")
-            let new = word("new_string", "newText", "new_str", "Replacement")
-            if old == nil, new == nil, let content = word("content", "Content") {
+            if let content = word("content", "Content") {
                 return ("Write", ["file_path": file, "content": content])
             }
-            return ("Edit", ["file_path": file, "old_string": old ?? "", "new_string": new ?? ""])
+            return ("Edit", ["file_path": file, "old_string": "", "new_string": ""])
         case "search":
             let pattern = (raw["pattern"] as? String) ?? (raw["query"] as? String) ?? title
             if title.lowercased().contains("web") {
@@ -325,11 +404,13 @@ struct AcpTranslator {
             if let query = raw["query"] as? String { return ("WebSearch", ["query": query]) }
             return ("WebFetch", ["url": title])
         default:
-            if let known = Self.claudeTool(title, raw: raw, path: path) { return known }
+            if let known = [titled, own ?? ""].lazy.compactMap({ Self.claudeTool($0, raw: raw, path: path) }).first {
+                return known
+            }
             var input = raw
             if input.isEmpty, !title.isEmpty { input["description"] = title }
             if let path, input["file_path"] == nil { input["file_path"] = path }
-            if let own = call["name"] as? String, !own.isEmpty { return (own, input) }
+            if let own, !own.isEmpty { return (own, input) }
             let name = title.isEmpty ? kind.capitalized : Self.toolName(title)
             return (name, input)
         }
@@ -360,26 +441,45 @@ struct AcpTranslator {
             }
             return ("TodoWrite", ["todos": todos])
         case "ask_question":
-            guard let asked = raw["questions"] as? [[String: Any]] else { return nil }
-            let questions: [[String: Any]] = asked.compactMap { item in
-                guard let question = item["question"] as? String, !question.isEmpty else { return nil }
-                let options = (item["options"] as? [String] ?? []).map { option -> [String: Any] in
-                    ["label": Self.optionLabel(option), "description": ""]
-                }
-                return [
-                    "question": question, "header": "", "options": options,
-                    "multiSelect": item["is_multi_select"] as? Bool ?? false,
-                ]
-            }
+            let questions = Self.cardQuestions(raw["questions"])
             return questions.isEmpty ? nil : (questionTool, ["questions": questions])
+        case "question", "ask":
+            guard raw.isEmpty || raw["questions"] is [Any] || raw["html"] is String else { return nil }
+            return (questionTool, ["questions": Self.cardQuestions(raw["questions"])])
         case "invoke_subagent":
             guard let prompt = raw["Prompt"] as? String else { return nil }
             var input: [String: Any] = ["prompt": prompt]
             if let role = raw["Role"] as? String, !role.isEmpty { input["description"] = role }
             if let type = raw["TypeName"] as? String, !type.isEmpty { input["subagent_type"] = type }
             return ("Agent", input)
+        case "subagent":
+            guard raw.isEmpty || raw["prompt"] is String else { return nil }
+            var input: [String: Any] = [:]
+            if let prompt = raw["prompt"] as? String { input["prompt"] = prompt }
+            if let about = raw["description"] as? String, !about.isEmpty { input["description"] = about }
+            if let type = raw["agent"] as? String, !type.isEmpty { input["subagent_type"] = type }
+            return ("Agent", input)
         default:
             return nil
+        }
+    }
+
+    /// An agent's questions as the card's: Antigravity lists each option as a word, opencode and
+    /// Oh My Pi as a label with a description, and each names "several may be picked" its own
+    /// way.
+    private static func cardQuestions(_ raw: Any?) -> [[String: Any]] {
+        (raw as? [[String: Any]] ?? []).compactMap { item in
+            guard let question = item["question"] as? String, !question.isEmpty else { return nil }
+            let options = (item["options"] as? [Any] ?? []).compactMap { option -> [String: Any]? in
+                if let word = option as? String { return ["label": Self.optionLabel(word), "description": ""] }
+                guard let option = option as? [String: Any], let label = option["label"] as? String else { return nil }
+                return ["label": label, "description": option["description"] as? String ?? ""]
+            }
+            let several = ["is_multi_select", "multiple", "multi", "multiSelect"].contains { item[$0] as? Bool == true }
+            return [
+                "question": question, "header": item["header"] as? String ?? "", "options": options,
+                "multiSelect": several,
+            ]
         }
     }
 
@@ -449,9 +549,9 @@ struct AcpTranslator {
     /// Whether a command the agent ran ended with an error: it reports the exit code beside the
     /// output, and a nonzero one is a failure even when the call itself completed.
     static func exitedWithError(_ call: [String: Any]) -> Bool {
-        guard let raw = call["rawOutput"] as? [String: Any],
-            let code = (raw["exit_code"] as? NSNumber)?.intValue
-        else { return false }
+        guard let raw = call["rawOutput"] as? [String: Any] else { return false }
+        let reported = raw["exit_code"] ?? (raw["metadata"] as? [String: Any])?["exit"]
+        guard let code = (reported as? NSNumber)?.intValue else { return false }
         return code != 0
     }
 
@@ -471,8 +571,21 @@ struct AcpTranslator {
         return text
     }
 
+    /// What a tool handed back to the model, where the agent passes that on whole beside what it
+    /// shows (Oh My Pi's `rawOutput.content`): its display content repeats the command and
+    /// prints what came out twice.
+    static func resultText(_ raw: [String: Any]) -> String? {
+        let texts = (raw["content"] as? [[String: Any]] ?? []).compactMap { block in
+            block["type"] as? String == "text" ? block["text"] as? String : nil
+        }
+        guard !texts.isEmpty else { return nil }
+        var text = texts.joined(separator: "\n").replacingOccurrences(of: "\r\n", with: "\n")
+        while text.hasSuffix("\n") { text.removeLast() }
+        return text
+    }
+
     static func output(_ call: [String: Any]) -> String {
-        if let raw = call["rawOutput"] as? [String: Any], let printed = commandOutput(raw) {
+        if let raw = call["rawOutput"] as? [String: Any], let printed = commandOutput(raw) ?? resultText(raw) {
             return printed
         }
         var pieces: [String] = []

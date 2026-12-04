@@ -4,6 +4,15 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.46.0 — 2026-12-04
+
+- An agent's question is a question card. When opencode, Oh My Pi or any other agent asks you something in the middle of its work, the chat now shows the same card a Claude Code question gets, the turn stops there, and your phone says a question is waiting. Pick an answer or type one and the agent carries on with the work it was doing. Before, the bridge never told an agent it could ask, so opencode's question tool failed and the agent guessed. This works in the Tailscode you have today.
+- opencode asks before it does what your rules say needs asking. A command or an edit that opencode wants leave for is held on a card with allow once, always allow and reject, instead of being let through. It shows in the Tailscode builds that follow this release; in older apps, and for Oh My Pi, which asks before every single command, the bridge keeps giving leave as before so that no turn is left waiting on a card nobody can see.
+- Tool cards of an agent's turn show what the tool was given. opencode announces a call before it knows its input, and the card stayed empty: a Write with no path, an Edit with no change. The input is now added as soon as the agent sends it.
+- What a subagent says no longer runs into its parent's answer. Its work is the one Agent card in the conversation that started it.
+- Plan and build. The ways of working an agent offers are listed with the agent, and a message can move its conversation to one; a mode the agent moves to itself, as opencode does when a plan is approved, is kept. The slash commands an agent takes are listed too (`GET /agents/:id/commands`). Both show in the Tailscode builds that follow this release.
+- opencode is spelled the way it spells itself, in lower case.
+
 ## 1.45.0 — 2026-12-04
 
 - The bridge can show the chats your other agents already hold. Every conversation you had with opencode or Oh My Pi, in a terminal or in another app, can now appear in the bridge's own list beside your Claude Code chats, under the id its agent gave it, and be opened, continued, forked and deleted from there; a turn you take in the terminal shows up in the app and the other way round, because both carry on the agent's one session. This is the groundwork for Tailscode needing one server on a machine instead of one per agent. Nothing changes for the Tailscode you have today: the bridge shows these chats only to an app that asks for them, and the builds that ask follow this release.

@@ -1,7 +1,7 @@
 import Foundation
 
 /// A slash command a client can run in a session. `name` carries no leading slash.
-struct AgentCommand: Codable, Sendable {
+struct AgentCommand: Codable, Sendable, Equatable {
     var name: String
     var description: String
     var argumentHint: String?
@@ -10,6 +10,27 @@ struct AgentCommand: Codable, Sendable {
     var source: String
     /// The plugin or project directory a non-builtin command came from.
     var scope: String?
+}
+
+extension AgentCommand {
+    static let agentSource = "agent"
+
+    /// The commands an ACP agent says it takes (`available_commands_update`), or nil for any
+    /// other update.
+    static func listed(in params: [String: Any]) -> [AgentCommand]? {
+        guard let update = params["update"] as? [String: Any],
+            update["sessionUpdate"] as? String == "available_commands_update",
+            let listed = update["availableCommands"] as? [[String: Any]]
+        else { return nil }
+        return listed.compactMap { command in
+            guard let name = command["name"] as? String, !name.isEmpty else { return nil }
+            let hint = (command["input"] as? [String: Any])?["hint"] as? String
+            return AgentCommand(
+                name: name.hasPrefix("/") ? String(name.dropFirst()) : name,
+                description: command["description"] as? String ?? "",
+                argumentHint: hint?.isEmpty == false ? hint : nil, source: agentSource, scope: nil)
+        }
+    }
 }
 
 /// Discovers the slash commands a headless `claude -p` run will actually resolve.

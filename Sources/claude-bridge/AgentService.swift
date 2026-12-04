@@ -42,6 +42,10 @@ struct AgentRow: Codable, Sendable, Equatable {
     var models: [AcpSessionFacts.Choice]
     var currentModel: String?
     var efforts: [AcpSessionFacts.Choice]
+    /// The ways of working the agent offers a conversation (plan, build), and the one a new
+    /// conversation starts in. Absent for an agent with one way only.
+    var modes: [AcpSessionFacts.Choice]?
+    var currentMode: String?
     var keys: [Key]
     var signIn: [Method]
     var brain: AgentLedger.Brain?
@@ -149,6 +153,9 @@ actor AgentService {
         self.fetchRelease = fetchRelease
     }
 
+    /// The commands each agent's newest session said it takes, fresher than its proof's.
+    private var liveCommands: [String: [AgentCommand]] = [:]
+
     func observe(_ change: @escaping @Sendable () -> Void) { onChange = change }
 
     private var ledgerURL: URL { directory.appendingPathComponent("state.json") }
@@ -242,6 +249,44 @@ actor AgentService {
                     home: home, environment: ProcessInfo.processInfo.environment))
         }
         return AcpLibrary(agent: agent, agents: self, workdir: workdir, attachments: attachments)
+    }
+
+    /// How long a proof waits for the agent to say which commands it takes: it says so on its
+    /// own, a moment after the session opens, or never.
+    static let commandsWait: Duration = .seconds(1)
+
+    private static func commandsSaid(by connection: AcpConnection) async -> [AgentCommand]? {
+        let deadline = ContinuousClock.now + commandsWait
+        while ContinuousClock.now < deadline {
+            if let commands = await connection.commands { return commands }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return await connection.commands
+    }
+
+    /// The slash commands a conversation with this agent takes: what its newest session said,
+    /// or what it said when it was proved.
+    func commands(_ id: String) -> [AgentCommand] {
+        let name = displayName(id)
+        return (liveCommands[id] ?? ledger.probes[id]?.commands ?? []).map { command in
+            var named = command
+            named.scope = name
+            return named
+        }
+    }
+
+    func noteCommands(_ id: String, _ commands: [AgentCommand]) {
+        liveCommands[id] = commands
+    }
+
+    /// The ways of working this agent offers a conversation.
+    func modes(_ id: String) -> [AcpSessionFacts.Choice] { ledger.probes[id]?.modes ?? [] }
+
+    /// Whether what this agent asks leave for is put to the person. An agent that asks only where
+    /// its own settings say to is passed on; one that asks before every command when run this way
+    /// is given leave, since nobody chose that.
+    func passesOnPermissions(_ id: String) -> Bool {
+        AgentRecipes.recipe(id)?.passesOnPermissions ?? false
     }
 
     func displayName(_ id: String) -> String {
@@ -523,6 +568,9 @@ actor AgentService {
             probe.currentModel = session.currentModel
             probe.efforts = session.efforts
             probe.modelEfforts = session.modelEfforts.isEmpty ? nil : session.modelEfforts
+            probe.modes = session.modes
+            probe.currentMode = session.currentMode
+            probe.commands = await Self.commandsSaid(by: connection)
             if facts.deletesSessions { try? await connection.delete(sessionID: session.sessionID) }
         } catch let failure as AcpFailure {
             probe.authMethods = facts.authMethods
@@ -597,7 +645,7 @@ actor AgentService {
                 Task { await self.prove(id) }
                 continue
             }
-            let asksMore = probe.state == "ready" && probe.forksSessions == nil
+            let asksMore = probe.state == "ready" && (probe.forksSessions == nil || probe.modes == nil)
             if asksMore || now.timeIntervalSince(probe.checkedAt) > Self.reproveAfter {
                 Task { await self.prove(id) }
             }
@@ -839,6 +887,8 @@ actor AgentService {
                 AcpSessionFacts.Choice(id: $0.id, name: prettyModelName($0, agent: id), description: $0.description)
             },
             currentModel: probe?.currentModel, efforts: probe?.efforts ?? [],
+            modes: probe?.modes?.isEmpty == false ? probe?.modes : nil,
+            currentMode: probe?.modes?.isEmpty == false ? probe?.currentMode : nil,
             keys: keySpecs(id).map {
                 AgentRow.Key(
                     env: $0.env, name: $0.name, url: $0.url, set: keyValues[$0.env] != nil,

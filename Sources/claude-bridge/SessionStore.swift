@@ -191,10 +191,22 @@ actor SessionStore {
     private var agentTranslators: [String: AcpTranslator] = [:]
     /// The model and level each agent connection was last set to, so a turn changes them only
     /// when the person did.
-    private var agentChoices: [String: (model: String?, effort: String?)] = [:]
+    private var agentChoices: [String: AgentChoice] = [:]
     /// When each agent conversation's last turn here ended, for the short while its agent is
     /// still writing that turn down.
     private var agentTurnClosedAt: [String: Date] = [:]
+    /// The turn each agent's open prompt is feeding, by when that turn began. An agent that asks
+    /// the person something stays inside one prompt across the turn that asked and the turn the
+    /// answer starts, so the prompt's end closes whichever of them it is feeding and no other.
+    private var agentPromptTurns: [String: Date] = [:]
+    /// Turns waiting for the agent's open prompt to end before they send one of their own.
+    private var agentPromptWaiters: [String: CheckedContinuation<Void, Never>] = [:]
+    /// The question each agent is waiting on, asked on a card its turn ended with.
+    private var agentQuestions: [String: HeldQuestion] = [:]
+    /// What each agent's open turn is waiting on the person's leave for.
+    private var agentPermissions: [String: [HeldPermission]] = [:]
+    /// Conversations last written to by an app that shows permission cards.
+    private var showsPermissionCards: Set<String> = []
     /// Told when a turn ends, with the session and how it ended: the scheduler's ear.
     private var turnEndObserver: (@Sendable (String, TurnEndNote) async -> Void)?
     /// The brief an expert's conversation starts every process with, asked of the expert store.
@@ -363,7 +375,9 @@ actor SessionStore {
     /// last read it: continued in the agent's own terminal, or by an app that reaches the agent
     /// directly. Never while a turn runs here, since that turn is what is moving it.
     func agentCopyMoved(_ session: Session, to date: Date) -> Bool {
-        guard session.agent != nil, !inFlight.contains(session.id) else { return false }
+        guard session.agent != nil, !inFlight.contains(session.id), agentQuestions[session.id] == nil else {
+            return false
+        }
         guard let synced = session.agentSyncedAt else {
             return date.timeIntervalSince(session.updatedAt) > Self.agentCopyGrandfatherSlack
         }
@@ -398,9 +412,9 @@ actor SessionStore {
     /// this bridge holds, and nothing it holds is rewritten. Answers whether anything was new.
     @discardableResult
     func mergeAgentHistory(_ id: String, _ history: AgentConversations.History) -> Bool {
-        guard var session = sessions[id], session.agent != nil, !inFlight.contains(id) else {
-            return false
-        }
+        guard var session = sessions[id], session.agent != nil, !inFlight.contains(id),
+            agentQuestions[id] == nil
+        else { return false }
         let date = history.row.updatedAt
         session.agentSyncedAt = max(date, session.agentSyncedAt ?? .distantPast)
         guard let merged = AgentHistoryMerge.merged(held: session.messages, read: history.messages)
@@ -700,6 +714,14 @@ actor SessionStore {
         if let features, sessions[id]?.claudeSessionID == nil, sessions[id]?.clientFeatures == nil {
             sessions[id]?.clientFeatures = features
         }
+        if let features {
+            if features.contains(Self.clientFeaturePermissions) {
+                showsPermissionCards.insert(id)
+            } else {
+                showsPermissionCards.remove(id)
+            }
+        }
+        chooseMode(id, request)
         if pausedQueues.remove(id) != nil { publishQueue(id) }
         guard inFlight.contains(id) else {
             let upload = storeAttachments(for: request, sessionID: id)
@@ -715,6 +737,16 @@ actor SessionStore {
                 model: request.model, effort: request.effort, stored: stored))
         publishQueue(id)
         return .queued(position: (pendingPrompts[id]?.count ?? 0) + (sharedQueues[id]?.count ?? 0))
+    }
+
+    /// The way of working a message asks an agent's conversation to go on in. It is the
+    /// conversation's from then on, for this message and every one after it, queued ones too.
+    private func chooseMode(_ id: String, _ request: SendRequest) {
+        guard let mode = request.mode, !mode.isEmpty, sessions[id]?.mode != mode else { return }
+        let withAgent = sessions[id]?.agent != nil || request.model.flatMap(Self.agentID(inModel:)) != nil
+        guard withAgent else { return }
+        sessions[id]?.mode = mode
+        persist()
     }
 
     /// One prompt, in the two forms a turn needs it: what the person sees in their own transcript,
@@ -886,6 +918,10 @@ actor SessionStore {
     }
 
     static let clientFeatureMediaByPath = "media-by-path"
+    /// What an app says when it draws a card for an agent asking leave to run a tool and can
+    /// answer it. A turn sent by an app that does not is given that leave by the bridge, as
+    /// every turn was before there were cards.
+    static let clientFeaturePermissions = "permissions"
 
     private func process(
         for id: String, launch: ClaudeLaunch, model: String, effort: String
@@ -1756,19 +1792,46 @@ actor SessionStore {
         stoppedTurns.remove(id)
         failedTurns.remove(id)
         failedMessages[id] = nil
+        let began = Date()
         openTurns[id] = OpenTurn(
-            assembler: Assembler(messageID: messageID), startedAt: Date(),
+            assembler: Assembler(messageID: messageID), startedAt: began,
             turnClaudeID: id, resume: nil, reportedSessionID: nil)
-        agentTranslators[id] = AcpTranslator()
+        let question = agentQuestions.removeValue(forKey: id)
+        if let question {
+            markAnswer(id, to: question.callID)
+        } else {
+            agentTranslators[id] = AcpTranslator()
+        }
         publish(id, .status("running"))
         publish(
             id,
             .messageUpserted(
                 Message(id: messageID, role: .assistant, parts: [.text("")], createdAt: Date())))
-        let prompt = queued.prompt
-        let model = Self.agentModel(inModel: session.model)
-        let effort = session.effort.isEmpty ? nil : session.effort
-        Task { await self.runAgentTurn(id, agent: agent, prompt: prompt, model: model, effort: effort) }
+        let turn = AgentTurn(
+            agent: agent, began: began, prompt: queued.prompt, said: queued.displayPrompt,
+            model: Self.agentModel(inModel: session.model),
+            effort: session.effort.isEmpty ? nil : session.effort, mode: session.mode)
+        Task { await self.runAgentTurn(id, turn, answering: question) }
+    }
+
+    /// One turn with an agent, as the task that runs it is handed it.
+    private struct AgentTurn: Sendable {
+        var agent: String
+        var began: Date
+        /// What the agent is handed, and what the person typed.
+        var prompt: String
+        var said: String
+        var model: String?
+        var effort: String?
+        var mode: String?
+    }
+
+    /// What this bridge last set on a conversation's agent session, so a turn only sets what
+    /// changed since.
+    private struct AgentChoice {
+        var model: String?
+        var effort: String?
+        var mode: String?
     }
 
     /// A turn refused before it began: said in the conversation, and the slot handed on.
@@ -1782,14 +1845,18 @@ actor SessionStore {
         fold(id, ["type": "result", "is_error": true, "result": reason])
     }
 
-    private func runAgentTurn(_ id: String, agent: String, prompt: String, model: String?, effort: String?)
-        async
-    {
+    private func runAgentTurn(_ id: String, _ turn: AgentTurn, answering question: HeldQuestion?) async {
         guard openTurns[id] != nil else { return }
+        if let question, await answerAgentQuestion(id, question, turn: turn) { return }
+        guard openTurns[id]?.startedAt == turn.began else { return }
+        let agent = turn.agent
+        let model = turn.model
+        let effort = turn.effort
+        let prompt = turn.prompt
         do {
             let connection = try await agentConnection(for: id, agent: agent)
             guard var facts = agentSessionFacts[id] else { throw AcpFailure.notRunning }
-            var choice = agentChoices[id] ?? (nil, nil)
+            var choice = agentChoices[id] ?? AgentChoice()
             if let model, model != (choice.model ?? facts.currentModel), !facts.models.isEmpty {
                 if let changed = try? await connection.setModel(model, facts: facts) {
                     facts = changed
@@ -1804,11 +1871,20 @@ actor SessionStore {
                 if let changed = try? await connection.setEffort(level, facts: facts) { facts = changed }
                 choice.effort = level
             }
+            if let mode = turn.mode, mode != (choice.mode ?? facts.currentMode) {
+                if facts.modes.contains(where: { $0.id == mode }) {
+                    if let changed = try? await connection.setMode(mode, facts: facts) { facts = changed }
+                    choice.mode = mode
+                } else {
+                    forgetUnknownMode(id, mode, staysIn: choice.mode ?? facts.currentMode)
+                }
+            }
             agentChoices[id] = choice
             if agentConnections[id] === connection { agentSessionFacts[id] = facts }
             let text = agentPrompt(id, prompt)
+            agentPromptTurns[id] = turn.began
             let stop = try await connection.prompt(text)
-            finishAgentTurn(id, connection, stopReason: stop, failure: nil)
+            agentPromptEnded(id, connection, stopReason: stop, failure: nil)
         } catch {
             let connection = agentConnections[id]
             var words = (error as? AcpFailure)?.description ?? String(describing: error)
@@ -1817,8 +1893,35 @@ actor SessionStore {
                 await agentService?.noteSignedOut(agent, failure: words)
                 words = Self.signedOutWords(name)
             }
-            finishAgentTurn(id, connection, stopReason: "end_turn", failure: words)
+            agentPromptEnded(id, connection, stopReason: "end_turn", failure: words)
         }
+    }
+
+    /// A way of working the agent does not offer was asked for: the conversation stays in the
+    /// one it is in, and says so.
+    private func forgetUnknownMode(_ id: String, _ mode: String, staysIn current: String?) {
+        guard sessions[id]?.mode == mode else { return }
+        sessions[id]?.mode = current
+        persist()
+    }
+
+    /// The agent's prompt is over. It closes the turn it was feeding: the one that sent it, or,
+    /// when the agent asked the person something on the way, the turn their answer started. A
+    /// turn waiting to send a prompt of its own is let through, and one it was not feeding is
+    /// left alone.
+    private func agentPromptEnded(
+        _ id: String, _ connection: AcpConnection?, stopReason: String, failure: String?
+    ) {
+        let fed = agentPromptTurns.removeValue(forKey: id)
+        let waiter = agentPromptWaiters.removeValue(forKey: id)
+        defer { waiter?.resume() }
+        if let question = agentQuestions[id], question.connection === connection {
+            agentQuestions[id] = nil
+            sayWhatFollowedUnanswered(id, question, stopReason: stopReason, failure: failure)
+            return
+        }
+        guard waiter == nil, fed == nil || openTurns[id]?.startedAt == fed else { return }
+        finishAgentTurn(id, connection, stopReason: stopReason, failure: failure)
     }
 
     /// What a turn says when its agent turned out to be signed out, in place of the agent's own
@@ -1858,7 +1961,14 @@ actor SessionStore {
             onUpdate: { [weak self] connection, data in
                 await self?.agentUpdate(id, connection, data)
             },
-            onExit: { [weak self] connection in await self?.agentExited(id, connection) })
+            onExit: { [weak self] connection in await self?.agentExited(id, connection) },
+            onAsk: { [weak self] connection, ask in
+                guard let self else { return await connection.turnDown(ask) }
+                await self.agentAsked(id, connection, ask)
+            },
+            onWithdrawn: { [weak self] connection, ask in
+                await self?.agentWithdrew(id, connection, ask)
+            })
         agentConnections[id] = connection
         agentChoices[id] = nil
         do {
@@ -1968,9 +2078,16 @@ actor SessionStore {
     }
 
     private func agentUpdate(_ id: String, _ connection: AcpConnection, _ data: Data) {
-        guard agentConnections[id] === connection, openTurns[id] != nil,
-            let params = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return }
+        guard agentConnections[id] === connection else { return }
+        let params = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        if let params, noteSessionNews(id, params) { return }
+        if openTurns[id] == nil, agentQuestions[id]?.connection === connection {
+            if agentQuestions[id]?.missed.count ?? 0 < HeldQuestion.missedLimit {
+                agentQuestions[id]?.missed.append(data)
+            }
+            return
+        }
+        guard openTurns[id] != nil, let params else { return }
         var translator = agentTranslators[id] ?? AcpTranslator()
         let outputs = translator.translate(params)
         agentTranslators[id] = translator
@@ -1996,6 +2113,26 @@ actor SessionStore {
         }
     }
 
+    /// What an agent says about its session rather than in its answer, with or without a turn
+    /// open: the commands it takes, and the way of working it moved to (a plan approved moves
+    /// opencode from `plan` to `build`). True when the update was that and nothing else.
+    private func noteSessionNews(_ id: String, _ params: [String: Any]) -> Bool {
+        if let commands = AgentCommand.listed(in: params) {
+            if let agent = sessions[id]?.agent, let service = agentService {
+                Task { await service.noteCommands(agent, commands) }
+            }
+            return true
+        }
+        guard let mode = AcpConnection.modeMoved(in: params) else { return false }
+        agentSessionFacts[id]?.currentMode = mode
+        agentChoices[id]?.mode = mode
+        if sessions[id]?.mode != mode {
+            sessions[id]?.mode = mode
+            persist()
+        }
+        return true
+    }
+
     /// Settles the agent's turn. Folding its result closes it, and closing it starts the next
     /// queued message at once, so only the turn this was called for is closed again here, never
     /// the one that has just taken its place.
@@ -2004,6 +2141,7 @@ actor SessionStore {
     ) {
         guard let started = openTurns[id]?.startedAt else { return }
         if let connection, agentConnections[id] !== connection, failure == nil { return }
+        dropAgentPermissions(id)
         var translator = agentTranslators.removeValue(forKey: id) ?? AcpTranslator()
         if stopReason != "cancelled" {
             for case .object(let object) in translator.closeOpenCalls() { fold(id, object) }
@@ -2013,6 +2151,252 @@ actor SessionStore {
         let now = Date()
         sessions[id]?.agentSyncedAt = now
         agentTurnClosedAt[id] = now
+    }
+
+    // MARK: - What an agent asks of the person
+
+    /// A form an agent is waiting on, asked on a question card. The turn that asked it ended on
+    /// that card, the way a Claude turn ends on a question, while the agent itself is still
+    /// inside the same prompt; the person's next message is the answer and starts the turn that
+    /// prompt goes on in.
+    private struct HeldQuestion {
+        static let missedLimit = 2_000
+
+        var ask: AcpAsk.ID
+        var connection: AcpConnection
+        var form: AgentForm
+        var callID: String
+        /// What the agent sent while no turn was open to take it.
+        var missed: [Data] = []
+    }
+
+    /// Leave an agent is waiting on, shown on a card while its turn stays open.
+    private struct HeldPermission {
+        var ask: AcpAsk.ID
+        var connection: AcpConnection
+        var card: PermissionAsk
+        /// The agent's own option for each answer the card can give.
+        var options: [String: String]
+    }
+
+    static let questionDismissed = "The question was dismissed."
+
+    private func agentAsked(_ id: String, _ connection: AcpConnection, _ ask: AcpAsk) async {
+        guard agentConnections[id] === connection, openTurns[id] != nil else {
+            await connection.turnDown(ask)
+            return
+        }
+        if ask.method == AcpAsk.form {
+            await agentAskedQuestion(id, connection, ask)
+        } else {
+            await agentAskedPermission(id, connection, ask)
+        }
+    }
+
+    /// Puts the agent's form on a question card and ends the turn on it. The answer is the
+    /// person's next message, as it is for a question Claude asks, so the card, the notice and
+    /// the Live Activity every client already has for a question are the ones this gets.
+    private func agentAskedQuestion(_ id: String, _ connection: AcpConnection, _ ask: AcpAsk) async {
+        let params = ask.params
+        guard let form = AgentForm.read(params, raw: ask.raw) else {
+            await connection.turnDown(ask)
+            return
+        }
+        var translator = agentTranslators[id] ?? AcpTranslator()
+        let card = translator.ask(form, toolCallID: params["toolCallId"] as? String)
+        agentTranslators[id] = translator
+        for case .object(let object) in card.outputs { fold(id, object) }
+        agentQuestions[id] = HeldQuestion(
+            ask: ask.id, connection: connection, form: card.form, callID: card.call)
+        fold(id, ["type": "result", "is_error": false])
+    }
+
+    /// Names the person's newest message as the answer to a question card, so it is never taken
+    /// for a prompt of its own when the conversation is compared with the agent's copy.
+    private func markAnswer(_ id: String, to callID: String) {
+        guard var session = sessions[id],
+            let index = session.messages.lastIndex(where: { $0.role == .user })
+        else { return }
+        session.messages[index].answers = callID
+        sessions[id] = session
+        persist()
+    }
+
+    /// Hands the agent the answer to what it asked, in the turn the answer started. True when
+    /// the agent's open prompt now goes on in this turn. False when this turn owes the agent a
+    /// prompt of its own: the agent is gone or has stopped asking, or the message was no answer,
+    /// in which case the question is dismissed and its prompt waited out first.
+    private func answerAgentQuestion(_ id: String, _ question: HeldQuestion, turn: AgentTurn) async -> Bool {
+        let connection = question.connection
+        guard agentConnections[id] === connection, await connection.isRunning,
+            agentPromptTurns[id] != nil, openTurns[id]?.startedAt == turn.began
+        else {
+            agentTranslators[id] = AcpTranslator()
+            return false
+        }
+        for update in question.missed { agentUpdate(id, connection, update) }
+        guard let answer = question.form.answer(in: turn.said) else {
+            seatAnswer(id, callID: question.callID, output: Self.questionDismissed, failed: true)
+            await connection.respond(to: question.ask, result: ["action": "cancel"])
+            if agentPromptTurns[id] != nil {
+                await withCheckedContinuation { agentPromptWaiters[id] = $0 }
+            }
+            return false
+        }
+        seatAnswer(id, callID: question.callID, output: answer.recorded, failed: false)
+        agentPromptTurns[id] = turn.began
+        await connection.respond(to: question.ask, result: ["action": "accept", "content": answer.json])
+        return true
+    }
+
+    /// Writes the answer onto the card that asked, in whichever stored message holds it, so the
+    /// card reads as the decision it took and the agent's own later word on that call is not said
+    /// again.
+    private func seatAnswer(_ id: String, callID: String, output: String, failed: Bool) {
+        agentTranslators[id]?.answered(callID)
+        guard var session = sessions[id] else { return }
+        for messageIndex in session.messages.indices.reversed() {
+            guard
+                let partIndex = session.messages[messageIndex].parts.firstIndex(where: { part in
+                    if case .tool(let call) = part { return call.id == callID }
+                    return false
+                }), case .tool(var call) = session.messages[messageIndex].parts[partIndex]
+            else { continue }
+            call.output = output
+            call.status = failed ? .error : .completed
+            session.messages[messageIndex].parts[partIndex] = .tool(call)
+            sessions[id] = session
+            persist()
+            broadcaster(for: id).send(.toolUpserted(messageID: session.messages[messageIndex].id, call))
+            return
+        }
+    }
+
+    /// The agent's prompt ended while its question was still on the card: it stopped waiting and
+    /// went on, or gave up. What it said meanwhile had no turn to land in, so it gets one now,
+    /// a turn nobody typed, and the card stops asking.
+    private func sayWhatFollowedUnanswered(
+        _ id: String, _ question: HeldQuestion, stopReason: String, failure: String?
+    ) {
+        seatAnswer(id, callID: question.callID, output: Self.questionDismissed, failed: true)
+        guard !question.missed.isEmpty, !inFlight.contains(id), let session = sessions[id] else {
+            agentTranslators[id] = nil
+            return
+        }
+        inFlight.insert(id)
+        retainRunnerTurn(id)
+        journal.turns[id] = TurnRecord(
+            turnID: UUID().uuidString, sessionID: id, claudeSessionID: nil,
+            prompt: "", displayPrompt: Self.unsolicitedDisplayPrompt, model: session.model,
+            effort: session.effort, fork: false, directory: session.directory, startedAt: Date(),
+            pid: nil, queued: (pendingPrompts[id] ?? []).map(\.record))
+        journal.write(to: journalURL)
+        let messageID = UUID().uuidString
+        openTurns[id] = OpenTurn(
+            assembler: Assembler(messageID: messageID), startedAt: Date(),
+            turnClaudeID: id, resume: nil, reportedSessionID: nil)
+        publish(id, .status("running"))
+        publish(
+            id,
+            .messageUpserted(
+                Message(id: messageID, role: .assistant, parts: [.text("")], createdAt: Date())))
+        for update in question.missed { agentUpdate(id, question.connection, update) }
+        finishAgentTurn(id, question.connection, stopReason: stopReason, failure: failure)
+    }
+
+    /// Holds the agent's request for leave on a card, for a turn sent by an app that shows one
+    /// and an agent whose asking the bridge passes on. Any other is given leave at once, which is
+    /// how the bridge has always run its agents.
+    private func agentAskedPermission(_ id: String, _ connection: AcpConnection, _ ask: AcpAsk) async {
+        let agent = sessions[id]?.agent ?? ""
+        let passesOn = await agentService?.passesOnPermissions(agent) ?? false
+        let said = ask.params["toolCall"] as? [String: Any] ?? [:]
+        guard passesOn, showsPermissionCards.contains(id), agentConnections[id] === connection,
+            openTurns[id] != nil,
+            let held = Self.heldPermission(ask, call: agentTranslators[id]?.call(said) ?? said, on: connection)
+        else {
+            await connection.allow(ask)
+            return
+        }
+        agentPermissions[id, default: []].append(held)
+        publishPermissions(id)
+        let name = sessions[id]?.agentName ?? agent
+        let title = sessions[id]?.title ?? ""
+        let pusher = devicePusher
+        Task { await pusher.pushPermission(sessionID: id, title: title, agent: name, ask: held.card) }
+    }
+
+    /// The card for a permission request, and the agent's option behind each answer it can give.
+    private static func heldPermission(
+        _ ask: AcpAsk, call: [String: Any], on connection: AcpConnection
+    ) -> HeldPermission? {
+        let offered = ask.params["options"] as? [[String: Any]] ?? []
+        var options: [String: String] = [:]
+        for (decision, kinds) in [("once", ["allow_once"]), ("always", ["allow_always"]), ("reject", ["reject_once", "reject_always"])] {
+            let option = kinds.lazy.compactMap { kind in offered.first { $0["kind"] as? String == kind } }.first
+            if let optionID = option?["optionId"] as? String { options[decision] = optionID }
+        }
+        guard !options.isEmpty else { return nil }
+        let (tool, input) = AcpTranslator.named(call)
+        let words = ["command", "file_path", "url", "query", "pattern", "description"].lazy
+            .compactMap { input[$0] as? String }.first { !$0.isEmpty }
+        let title = words ?? (call["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? tool
+        return HeldPermission(
+            ask: ask.id, connection: connection,
+            card: PermissionAsk(
+                id: UUID().uuidString, title: String(title.prefix(2_000)), tool: tool,
+                toolCallID: call["toolCallId"] as? String,
+                offers: PermissionAsk.decisions.filter { options[$0] != nil }, askedAt: Date()),
+            options: options)
+    }
+
+    func heldPermissions(_ id: String) -> [PermissionAsk] {
+        (agentPermissions[id] ?? []).map(\.card)
+    }
+
+    private func publishPermissions(_ id: String) {
+        broadcaster(for: id).send(.permissions(heldPermissions(id)))
+    }
+
+    enum PermissionOutcome: Equatable {
+        case answered
+        case unknownSession
+        case unknownAsk
+        case unknownDecision
+    }
+
+    /// Gives a held request its answer: the agent's own option for it, or the nearest it offered
+    /// (an agent with no standing yes takes `always` as this once).
+    func answerPermission(_ id: String, ask askID: String, decision: String) async -> PermissionOutcome {
+        guard sessions[id] != nil else { return .unknownSession }
+        guard PermissionAsk.decisions.contains(decision) else { return .unknownDecision }
+        guard let index = agentPermissions[id]?.firstIndex(where: { $0.card.id == askID }),
+            let held = agentPermissions[id]?.remove(at: index)
+        else { return .unknownAsk }
+        publishPermissions(id)
+        let fallbacks = ["once": ["once", "always"], "always": ["always", "once"], "reject": ["reject"]]
+        let option = (fallbacks[decision] ?? []).lazy.compactMap { held.options[$0] }.first
+        if let option {
+            await held.connection.respond(
+                to: held.ask, result: ["outcome": ["outcome": "selected", "optionId": option]])
+        } else {
+            await held.connection.respond(to: held.ask, result: ["outcome": ["outcome": "cancelled"]])
+        }
+        return .answered
+    }
+
+    /// The agent took back something it had asked before anybody answered.
+    private func agentWithdrew(_ id: String, _ connection: AcpConnection, _ ask: AcpAsk.ID) {
+        guard let index = agentPermissions[id]?.firstIndex(where: { $0.ask == ask && $0.connection === connection })
+        else { return }
+        agentPermissions[id]?.remove(at: index)
+        publishPermissions(id)
+    }
+
+    /// Nothing is asked once a turn is over: what was still on a card is taken off it.
+    private func dropAgentPermissions(_ id: String) {
+        guard agentPermissions.removeValue(forKey: id)?.isEmpty == false else { return }
+        publishPermissions(id)
     }
 
     private func endAgentTurnIfStillStopping(
@@ -2029,6 +2413,7 @@ actor SessionStore {
         guard agentConnections[id] === connection else { return }
         agentConnections[id] = nil
         agentSessionFacts[id] = nil
+        agentQuestions[id] = nil
         guard openTurns[id] != nil else { return }
         let tail = await connection.stderrTail()
         finishAgentTurn(
@@ -2040,6 +2425,8 @@ actor SessionStore {
         agentSessionFacts[id] = nil
         agentTranslators[id] = nil
         agentChoices[id] = nil
+        agentQuestions[id] = nil
+        dropAgentPermissions(id)
         guard let connection = agentConnections.removeValue(forKey: id) else { return }
         Task { await connection.close() }
     }
@@ -2064,7 +2451,7 @@ actor SessionStore {
         var ended = 0
         for entry in idle {
             let overKeep = now.timeIntervalSince(entry.lastActivityAt) > processTTL
-            let overPool = entry.reopens && ended < spare
+            let overPool = entry.reopens && ended < spare && agentQuestions[entry.id] == nil
             guard overKeep || overPool else { continue }
             guard openTurns[entry.id] == nil, agentConnections[entry.id] === entry.connection else { continue }
             if entry.reopens { ended += 1 }

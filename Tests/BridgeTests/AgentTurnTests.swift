@@ -261,6 +261,25 @@ struct AgentTurnTests {
         await machine.cleanUp()
     }
 
+    @Test("A command Oh My Pi ran is its command and what it printed, once")
+    func ompCommand() {
+        let call: [String: Any] = [
+            "toolCallId": "call_1", "name": "bash", "title": "$ echo hello", "kind": "execute",
+            "status": "completed", "rawInput": ["command": "echo hello"],
+            "rawOutput": ["content": [["type": "text", "text": "hello\n"]], "details": ["wallTimeMs": 25.8]],
+            "content": [
+                ["type": "content", "content": ["type": "text", "text": "$ echo hello"]],
+                ["type": "content", "content": ["type": "text", "text": "hello\n"]],
+                ["type": "content", "content": ["type": "text", "text": "hello"]],
+            ],
+        ]
+        let named = AcpTranslator.named(call)
+        #expect(named.0 == "Bash")
+        #expect(named.1["command"] as? String == "echo hello")
+        #expect(named.1["description"] == nil)
+        #expect(AcpTranslator.output(call) == "hello")
+    }
+
     @Test("A call of no kind titled with a Claude tool's name is drawn as that tool")
     func claudeNamedCalls() throws {
         let written = AcpTranslator.named([
