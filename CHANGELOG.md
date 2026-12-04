@@ -4,6 +4,11 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.47.0 — 2026-12-04
+
+- A chat with opencode or Oh My Pi shows how full its context is and what it has cost. The agent's own count is kept on the conversation after every turn, and the context reading answers it, so the ring and the cost stop being empty for these chats.
+- Compacting an agent's chat shows. `/compact` in an opencode chat, or a compaction the agent starts by itself, now puts up the same "Compacting…" card and leaves the same seam in the conversation as a Claude Code compaction, with the summary opencode wrote.
+
 ## 1.46.0 — 2026-12-04
 
 - An agent's question is a question card. When opencode, Oh My Pi or any other agent asks you something in the middle of its work, the chat now shows the same card a Claude Code question gets, the turn stops there, and your phone says a question is waiting. Pick an answer or type one and the agent carries on with the work it was doing. Before, the bridge never told an agent it could ask, so opencode's question tool failed and the agent guessed. This works in the Tailscode you have today.

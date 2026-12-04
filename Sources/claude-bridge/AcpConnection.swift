@@ -291,12 +291,14 @@ actor AcpConnection {
     /// terminal, which is the only kind a person on another device can finish: an agent offers
     /// its paste-a-code sign-in to a client that says so and its open-a-browser one otherwise.
     /// An owner that takes the agent's asks also says it shows forms, which is what makes an
-    /// agent put its questions to the person rather than give up on asking.
+    /// agent put its questions to the person rather than give up on asking. And it says it
+    /// follows compactions, which is what makes opencode hand over the summary it wrote.
     func initialize() async throws -> AcpAgentFacts {
         var capabilities: [String: Any] = [
             "fs": ["readTextFile": false, "writeTextFile": false],
             "terminal": false,
             "auth": ["terminal": true],
+            "session": ["compaction": [String: Any]()],
         ]
         if onAsk != nil { capabilities["elicitation"] = ["form": [String: Any]()] }
         let data = try await request(
@@ -622,6 +624,13 @@ actor AcpConnection {
                 if keepsReplay { replayed.append(body) }
                 return
             }
+            await onUpdate(self, body)
+            return
+        }
+        if let method, let params = object["params"] as? [String: Any],
+            let update = AcpTranslator.compactionUpdate(method: method, params: params),
+            let body = try? JSONSerialization.data(withJSONObject: update)
+        {
             await onUpdate(self, body)
             return
         }

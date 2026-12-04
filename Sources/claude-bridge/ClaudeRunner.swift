@@ -340,6 +340,7 @@ struct Assembler {
         compaction.tokensBefore = (meta["pre_tokens"] as? NSNumber)?.intValue
         compaction.tokensAfter = (meta["post_tokens"] as? NSNumber)?.intValue
         compaction.durationMs = (meta["duration_ms"] as? NSNumber)?.doubleValue
+        compaction.summary = meta["summary"] as? String
         compactionMetadata = compaction
         if owed != .boundary {
             didCompact = true

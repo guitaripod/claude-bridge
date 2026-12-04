@@ -192,6 +192,8 @@ actor SessionStore {
     /// The model and level each agent connection was last set to, so a turn changes them only
     /// when the person did.
     private var agentChoices: [String: AgentChoice] = [:]
+    /// The last reading each agent gave of its session's window.
+    private var agentWindows: [String: AgentWindow] = [:]
     /// When each agent conversation's last turn here ended, for the short while its agent is
     /// still writing that turn down.
     private var agentTurnClosedAt: [String: Date] = [:]
@@ -596,6 +598,7 @@ actor SessionStore {
         broadcasters[id] = nil
         dropProcess(id)
         dropAgentConnection(id)
+        agentWindows[id] = nil
         persistNow()
         forgetMarks(id)
     }
@@ -1140,7 +1143,8 @@ actor SessionStore {
     /// any process does until the reaper lets it go. A conversation with an agent other than Claude,
     /// or with no transcript yet, has nothing a CLI could measure.
     func contextUsage(_ id: String) async -> ContextUsageReport? {
-        guard let session = sessions[id], session.agent == nil else { return nil }
+        guard let session = sessions[id] else { return nil }
+        guard session.agent == nil else { return agentContextUsage(id, session) }
         let process: ClaudeProcess
         if let live = processes[id], await live.isRunning {
             process = live
@@ -1161,6 +1165,20 @@ actor SessionStore {
         }
         guard let data = await process.contextUsage() else { return nil }
         return ContextUsageReport.read(data)
+    }
+
+    /// An agent's window as the agent last counted it: how much is used and how much is free.
+    /// An agent says nothing of what the used part is made of.
+    private func agentContextUsage(_ id: String, _ session: Session) -> ContextUsageReport? {
+        guard let window = agentWindows[id], window.size > 0 else { return nil }
+        return ContextUsageReport(
+            model: Self.agentModel(inModel: session.model), totalTokens: window.used,
+            maxTokens: window.size, autoCompactAt: nil,
+            categories: [
+                .init(id: "conversation", name: "Conversation", tokens: window.used, kind: "used"),
+                .init(id: "free", name: "Free space", tokens: max(0, window.size - window.used), kind: "free"),
+            ],
+            messages: nil, memoryFiles: [], measuredAt: window.measuredAt)
     }
 
     private func noteBackgroundWork(_ id: String, from process: ClaudeProcess, _ work: BackgroundWork?) {
@@ -1826,6 +1844,12 @@ actor SessionStore {
         var mode: String?
     }
 
+    private struct AgentWindow {
+        var used: Int
+        var size: Int
+        var measuredAt: Date
+    }
+
     /// What this bridge last set on a conversation's agent session, so a turn only sets what
     /// changed since.
     private struct AgentChoice {
@@ -2107,8 +2131,6 @@ actor SessionStore {
                 sessions[id] = session
                 persist()
                 if rechaptered { publishChapters(id) }
-            case .context:
-                continue
             }
         }
     }
@@ -2123,6 +2145,10 @@ actor SessionStore {
             }
             return true
         }
+        if let usage = AcpTranslator.usage(in: params) {
+            noteAgentUsage(id, used: usage.used, size: usage.size, costUSD: usage.costUSD)
+            return true
+        }
         guard let mode = AcpConnection.modeMoved(in: params) else { return false }
         agentSessionFacts[id]?.currentMode = mode
         agentChoices[id]?.mode = mode
@@ -2131,6 +2157,18 @@ actor SessionStore {
             persist()
         }
         return true
+    }
+
+    /// How full an agent's window is, by the agent's own count, and what its session has cost so
+    /// far. Kept for the context reading and written on the conversation at once, since an
+    /// agent may say it after its turn has closed.
+    private func noteAgentUsage(_ id: String, used: Int, size: Int, costUSD: Double?) {
+        agentWindows[id] = AgentWindow(used: used, size: size, measuredAt: Date())
+        guard sessions[id]?.lastTokens != used || (costUSD != nil && sessions[id]?.lastCostUSD != costUSD)
+        else { return }
+        sessions[id]?.lastTokens = used
+        if let costUSD, costUSD > 0 { sessions[id]?.lastCostUSD = costUSD }
+        persist()
     }
 
     /// Settles the agent's turn. Folding its result closes it, and closing it starts the next

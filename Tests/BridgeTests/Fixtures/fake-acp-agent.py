@@ -149,6 +149,22 @@ def answer_prompt(request_id, session_id, text):
         say(session_id, "The subagent said: pong")
         end(request_id)
         return
+    if "COMPACT" in text:
+        marker = {"messageId": "msg_1", "reason": "manual"}
+        update(session_id, {"sessionUpdate": "session_info_update", "_meta": {"opencode/compaction": dict(marker, status="started")}})
+        if "FAILS" in text:
+            update(session_id, {"sessionUpdate": "session_info_update", "_meta": {"opencode/compaction": dict(marker, status="failed", error={"message": "the summary model is away"})}})
+        else:
+            update(session_id, {"sessionUpdate": "compaction_update", "compactionId": "msg_1", "status": "completed", "summary": [{"type": "text", "text": "They talked about colours."}]})
+        say(session_id, "carrying on")
+        end(request_id)
+        return
+    if "USAGE" in text:
+        update(session_id, {"sessionUpdate": "usage_update", "used": 1200, "size": 200000, "cost": {"amount": 0.25, "currency": "USD"}})
+        say(session_id, "counted")
+        end(request_id)
+        update(session_id, {"sessionUpdate": "usage_update", "used": 1500, "size": 200000, "cost": {"amount": 0.5, "currency": "USD"}})
+        return
     if "WHICH MODE" in text:
         say(session_id, "mode=%s" % sessions[session_id].get("mode", "build"))
         end(request_id)

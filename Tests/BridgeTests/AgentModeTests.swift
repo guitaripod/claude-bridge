@@ -100,6 +100,99 @@ struct AgentModeTests {
         await machine.cleanUp()
     }
 
+    @Test("what an agent says of its window and its cost is the conversation's, said after the turn too")
+    func usage() async throws {
+        let machine = try await ScriptedAgentMachine()
+        let id = await machine.begin()
+        #expect(await machine.store.contextUsage(id) == nil)
+        await machine.say("USAGE", in: id)
+        try await machine.settled(id)
+        var session = try await machine.session(id)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while session.lastTokens != 1500, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+            session = try await machine.session(id)
+        }
+        #expect(session.lastTokens == 1500)
+        #expect(session.lastCostUSD == 0.5)
+        let window = try #require(await machine.store.contextUsage(id))
+        #expect(window.totalTokens == 1500)
+        #expect(window.maxTokens == 200_000)
+        #expect(window.categories.map(\.kind) == ["used", "free"])
+        #expect(window.categories.map(\.tokens) == [1500, 198_500])
+        await machine.cleanUp()
+    }
+
+    @Test("a compaction an agent announces is a seam in the conversation, and one that fails leaves none")
+    func compaction() async throws {
+        let machine = try await ScriptedAgentMachine()
+        let id = await machine.begin()
+        await machine.say("COMPACT", in: id)
+        try await machine.settled(id)
+        var session = try await machine.session(id)
+        func seams(_ session: Session) -> Int {
+            session.messages.flatMap(\.parts).count { part in
+                if case .compaction = part { return true }
+                return false
+            }
+        }
+        #expect(seams(session) == 1)
+        #expect(said(session) == "carrying on")
+        let summaries = session.messages.flatMap(\.parts).compactMap { part -> String? in
+            if case .compaction(let seam) = part { return seam.summary }
+            return nil
+        }
+        #expect(summaries == ["They talked about colours."])
+
+        await machine.say("COMPACT FAILS", in: id)
+        try await machine.settled(id)
+        session = try await machine.session(id)
+        #expect(seams(session) == 1)
+        #expect(said(session) == "carrying on")
+        await machine.cleanUp()
+    }
+
+    @Test("every agent's compaction notice reads as the one the CLI gives")
+    func compactionNotices() {
+        var translator = AcpTranslator()
+        func status(_ update: [String: Any]) -> [String: Any]? {
+            guard case .object(let said)? = translator.translate(["update": update]).first else { return nil }
+            return said
+        }
+        func marked(_ marker: [String: Any]) -> [String: Any] {
+            ["sessionUpdate": "session_info_update", "_meta": ["opencode/compaction": marker]]
+        }
+        #expect(status(marked(["status": "started"]))?["status"] as? String == "compacting")
+        #expect(status(marked(["status": "completed"]))?["compact_result"] as? String == "success")
+        let finished = translator.translate([
+            "update": ["sessionUpdate": "compaction_update", "status": "completed", "tokensBefore": 9000, "reason": "threshold"]
+        ])
+        guard case .object(let record)? = finished.last, finished.count == 2 else {
+            Issue.record("a finished compaction is its result and its record")
+            return
+        }
+        #expect(record["subtype"] as? String == "compact_boundary")
+        #expect((record["compact_metadata"] as? [String: Any])?["pre_tokens"] as? Int == 9000)
+        #expect((record["compact_metadata"] as? [String: Any])?["trigger"] as? String == "threshold")
+        #expect(
+            status(marked(["status": "failed", "error": ["message": "no model"]]))?["compact_error"] as? String
+                == "no model")
+        #expect(status(["sessionUpdate": "compaction_update", "status": "in_progress"])?["status"] as? String == "compacting")
+        let cancelled = status(["sessionUpdate": "compaction_update", "status": "cancelled"])
+        #expect(cancelled?["subtype"] as? String == "status")
+        #expect(cancelled?["status"] == nil && cancelled?["compact_result"] == nil)
+
+        func omp(_ method: String, _ params: [String: Any]) -> String? {
+            let update = AcpTranslator.compactionUpdate(method: method, params: params)?["update"] as? [String: Any]
+            return update?["status"] as? String
+        }
+        #expect(omp("_omp/compaction/start", ["sessionId": "s"]) == "in_progress")
+        #expect(omp("_omp/compaction/end", ["sessionId": "s", "tokensBefore": 9]) == "completed")
+        #expect(omp("_omp/compaction/end", ["sessionId": "s", "aborted": true]) == "cancelled")
+        #expect(omp("_omp/compaction/end", ["sessionId": "s", "errorMessage": "boom"]) == "failed")
+        #expect(omp("_omp/something", [:]) == nil)
+    }
+
     @Test("an update that names the mode is read, any other is not")
     func modeMoved() {
         let named: [String: Any] = ["update": ["sessionUpdate": "current_mode_update", "currentModeId": "plan"]]

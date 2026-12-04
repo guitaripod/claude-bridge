@@ -12,7 +12,6 @@ struct AcpTranslator {
     enum Output {
         case object([String: Any])
         case title(String)
-        case context(used: Int, size: Int)
     }
 
     private enum Block { case none, text, thinking }
@@ -57,18 +56,93 @@ struct AcpTranslator {
         case "plan":
             return plan(update)
         case "session_info_update":
+            if let marker = (update["_meta"] as? [String: Any])?["opencode/compaction"] as? [String: Any] {
+                return Self.compaction(marker)
+            }
             guard let title = (update["title"] as? String)?
                 .trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty
             else { return [] }
             return [.title(title)]
-        case "usage_update":
-            guard let used = update["used"] as? Int, let size = update["size"] as? Int else {
-                return []
-            }
-            return [.context(used: used, size: size)]
+        case "compaction_update":
+            return Self.compaction(update)
         default:
             return []
         }
+    }
+
+    /// A compaction the agent announced, said the way the CLI says its own, so the same card,
+    /// seam and queue hold carry it: opencode marks a session update with it, and the standard
+    /// update names it outright. A compaction that was cancelled closes with nothing to show.
+    /// One that finished is followed by its record, as the CLI follows its own: why it ran, how
+    /// full the window was, and the summary where the agent hands that over.
+    private static func compaction(_ notice: [String: Any]) -> [Output] {
+        var said: [String: Any] = ["type": "system", "subtype": "status"]
+        switch notice["status"] as? String {
+        case "started", "in_progress":
+            said["status"] = "compacting"
+        case "completed":
+            said["compact_result"] = "success"
+            var record: [String: Any] = [:]
+            if let reason = notice["reason"] as? String, !reason.isEmpty { record["trigger"] = reason }
+            if let before = notice["tokensBefore"] as? NSNumber { record["pre_tokens"] = before }
+            let summary = (notice["summary"] as? [[String: Any]])?.compactMap { $0["text"] as? String }.joined()
+            if let summary, !summary.isEmpty { record["summary"] = summary }
+            return [
+                .object(said),
+                .object(["type": "system", "subtype": "compact_boundary", "compact_metadata": record]),
+            ]
+        case "failed":
+            said["compact_error"] = compactionFailure(notice["error"])
+        case "cancelled":
+            break
+        default:
+            return []
+        }
+        return [.object(said)]
+    }
+
+    private static func compactionFailure(_ error: Any?) -> String {
+        let words = (error as? String) ?? (error as? [String: Any])?["message"] as? String ?? ""
+        return words.isEmpty || words.contains("\n") ? "The compaction failed." : words
+    }
+
+    /// Oh My Pi's own compaction notices (`_omp/compaction/start`, `/end`), as the standard
+    /// update that says the same, or nil for any other notification.
+    static func compactionUpdate(method: String, params: [String: Any]) -> [String: Any]? {
+        var update: [String: Any] = ["sessionUpdate": "compaction_update"]
+        switch method {
+        case "_omp/compaction/start":
+            update["status"] = "in_progress"
+            update["reason"] = params["reason"]
+        case "_omp/compaction/end":
+            if let failure = params["errorMessage"] as? String, !failure.isEmpty {
+                update["status"] = "failed"
+                update["error"] = failure
+            } else if params["aborted"] as? Bool == true || params["skipped"] as? Bool == true
+                || params["willRetry"] as? Bool == true
+            {
+                update["status"] = "cancelled"
+            } else {
+                update["status"] = "completed"
+                update["tokensBefore"] = params["tokensBefore"]
+            }
+        default:
+            return nil
+        }
+        return ["sessionId": params["sessionId"] ?? NSNull(), "update": update]
+    }
+
+    /// How full the agent says the session's window is and what the session has cost
+    /// (`usage_update`), or nil for any other update.
+    static func usage(in params: [String: Any]) -> (used: Int, size: Int, costUSD: Double?)? {
+        guard let update = params["update"] as? [String: Any],
+            update["sessionUpdate"] as? String == "usage_update",
+            let used = (update["used"] as? NSNumber)?.intValue,
+            let size = (update["size"] as? NSNumber)?.intValue
+        else { return nil }
+        let cost = update["cost"] as? [String: Any]
+        let dollars = cost?["currency"] as? String == "USD" ? (cost?["amount"] as? NSNumber)?.doubleValue : nil
+        return (used, size, dollars)
     }
 
     /// Whether an update is a subagent's own rather than the agent's: opencode sends what a
