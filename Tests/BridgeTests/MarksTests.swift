@@ -191,6 +191,44 @@ import Testing
         #expect(throws: (any Error).self) { try patch(#"{"read":"maybe"}"#) }
     }
 
+    @Test func aPatchCarriesTheForeignConversationsLastChange() throws {
+        let decoded = try patch(#"{"read":"unread","updatedAt":"2026-10-10T10:00:00Z"}"#)
+        #expect(decoded.updatedAt == Date(timeIntervalSince1970: 1_791_626_400))
+        #expect(try patch(#"{"updatedAt":"2026-10-10T10:00:00Z"}"#).isEmpty)
+    }
+
+    @Test func aForeignConversationIsReadAndSetAsideAgainstItsOwnLastChange() {
+        var ledger = MarksLedger()
+        ledger.apply(MarkChange(read: .seen, at: at(-20)), to: "ses_x", updatedAt: at(-50), now: now)
+        #expect(ledger.readMarks(of: ["ses_x"], now: now).marks == ["ses_x": now])
+        ledger.apply(MarkChange(read: .unread, at: at(-10)), to: "ses_x", updatedAt: at(-50), now: now)
+        let unread = ledger.readMarks(of: ["ses_x"], now: now).marks["ses_x"]
+        #expect(unread == at(-52))
+    }
+
+    @Test func aLookupAnswersOnlyWhatIsHeldAndKeepsItFromThePrune() {
+        var ledger = MarksLedger()
+        ledger.apply(MarkChange(read: .seen), to: "ses_x", updatedAt: nil, now: now)
+        ledger.apply(MarkChange(pinned: true), to: "ses_p", updatedAt: nil, now: now)
+        let later = now.addingTimeInterval(MarksLedger.pruneAfter - 3600)
+        let (found, moved) = ledger.readMarks(of: ["ses_x", "ses_p", "ses_never"], now: later)
+        #expect(found == ["ses_x": now])
+        #expect(moved)
+        let pruneDay = now.addingTimeInterval(MarksLedger.pruneAfter + 3600)
+        let dropped = ledger.prune(listed: [], now: pruneDay)
+        #expect(dropped)
+        #expect(ledger.readMarks(of: ["ses_x"], now: pruneDay).marks == ["ses_x": now])
+        #expect(ledger.readMarks(of: ["ses_p"], now: pruneDay).marks.isEmpty)
+        #expect(ledger.entries["ses_p"] == nil)
+    }
+
+    @Test func aLookupAnswerSaysOnlyTheReadMarkOfEachId() throws {
+        let answer = MarksLookupAnswer(marks: ["ses_x": .init(readAt: now)])
+        let json = try JSONSerialization.jsonObject(with: JSONCoding.encoder.encode(answer))
+        let marks = (json as? [String: Any])?["marks"] as? [String: [String: Any]]
+        #expect(marks?["ses_x"]?.keys.sorted() == ["readAt"])
+    }
+
     private func scratch() throws -> URL {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("marks-tests-\(UUID().uuidString)", isDirectory: true)

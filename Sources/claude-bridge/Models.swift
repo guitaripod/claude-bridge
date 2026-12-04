@@ -424,6 +424,10 @@ struct SessionPatch: Codable, Sendable {
     var archived: Bool?
     var read: ReadMark?
     var at: Date?
+    /// When the conversation last changed, by its own server: sent for a conversation another
+    /// agent on this machine holds (an opencode chat), which this bridge keeps the read mark of
+    /// but cannot see move. Ignored for a conversation this bridge lists itself.
+    var updatedAt: Date?
 
     var cleanTitle: String? {
         guard let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty
@@ -438,6 +442,23 @@ struct SessionPatch: Codable, Sendable {
     var isEmpty: Bool {
         cleanTitle == nil && saved == nil && pinned == nil && archived == nil && read == nil
     }
+}
+
+/// `POST /marks/lookup`: the conversations whose read marks a client wants, by id.
+struct MarksLookup: Codable, Sendable {
+    static let limit = 4000
+
+    var ids: [String]
+}
+
+/// The read marks this bridge holds for the ids asked about. An id it holds nothing for is left
+/// out, so a client tells "never marked here" from "marked, and this is when".
+struct MarksLookupAnswer: Codable, Sendable, Equatable {
+    struct Mark: Codable, Sendable, Equatable {
+        var readAt: Date
+    }
+
+    var marks: [String: Mark]
 }
 
 struct UsageSummary: Codable, Sendable {

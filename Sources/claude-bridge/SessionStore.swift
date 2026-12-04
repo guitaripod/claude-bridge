@@ -357,6 +357,13 @@ actor SessionStore {
         return true
     }
 
+    /// The read marks held for conversations by id, whoever hosts them.
+    func readMarks(of ids: [String], now: Date = Date()) -> [String: Date] {
+        let (found, moved) = marks.readMarks(of: ids, now: now)
+        if moved { marksDirty = true }
+        return found
+    }
+
     /// The same rows, each carrying what the person decided about it. Applied to the whole
     /// listing rather than inside ``list(activeClaudeIDs:transcriptDates:agents:settings:lastWords:)``,
     /// because half of a listing is transcripts the store has never adopted.

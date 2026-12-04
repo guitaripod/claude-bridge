@@ -4,6 +4,10 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.44.0 — 2026-12-04
+
+- A chat you read on one device is read on all of them, opencode chats included. opencode keeps no record of what you have read, so an opencode chat read on your phone showed as unread on your Mac the next time it opened. The bridge on the same machine now keeps that record for its opencode chats too, and every Tailscode asks it. It shows in the Tailscode builds that follow this release; older apps never ask.
+
 ## 1.43.2 — 2026-12-03
 
 - A reply you are meant to send on — an email, a message, a post — comes as one fenced block with a copy button, instead of a quote whose `>` marks you strip by hand before it is fit to send.

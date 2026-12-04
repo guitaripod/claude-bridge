@@ -142,6 +142,22 @@ struct MarksLedger: Sendable, Equatable {
         return moved
     }
 
+    /// The read marks held for these ids, the ones asked about counted as listed: a conversation
+    /// another agent on this machine holds is never in this bridge's own listing, and a client
+    /// asking after it is what keeps its mark from being pruned.
+    mutating func readMarks(of ids: some Sequence<String>, now: Date = Date())
+        -> (marks: [String: Date], moved: Bool)
+    {
+        var found: [String: Date] = [:]
+        var asked: [String] = []
+        for id in ids {
+            guard let readAt = entries[id]?.readAt else { continue }
+            found[id] = readAt
+            asked.append(id)
+        }
+        return (found, noteListed(asked, now: now))
+    }
+
     /// Forgets the marks of conversations no listing has held for thirty days, never one that is
     /// listed now. Returns whether anything was dropped.
     mutating func prune(listed: Set<String>, now: Date = Date()) -> Bool {

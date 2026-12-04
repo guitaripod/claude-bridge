@@ -199,7 +199,9 @@ struct BridgeStatus: Encodable {
     /// `until=settled` until the work is over, not merely the turn.
     let turnWait: Int
     /// Protocol version of the per-conversation marks — saved, pinned, archived, last look — so a
-    /// client can tell a bridge that holds them from one that cannot without a listing.
+    /// client can tell a bridge that holds them from one that cannot without a listing. 2 also
+    /// keeps the last look at conversations other agents on this machine hold (`POST
+    /// /marks/lookup`, and a patch's `updatedAt`).
     let marks: Int
     /// Protocol version of the shared queue (messages queued behind a running turn are held here,
     /// not on the device that queued them), so a client can tell a bridge that holds one from an
@@ -256,7 +258,7 @@ func registerRoutes(
                 version: BridgeVersion.describe(source: BridgeVersion.sourceDirectory()),
                 authenticated: await auth.status().loggedIn,
                 access: context.access,
-                proto: 2, epoch: await hub.epoch, turnWait: 2, marks: 1, queue: 1))
+                proto: 2, epoch: await hub.epoch, turnWait: 2, marks: 2, queue: 1))
     }
 
     /// One sequenced stream of everything: session deltas, list rows, agents, statuses. Every
@@ -970,7 +972,7 @@ func registerRoutes(
             return jsonResponse(["error": "bad request"], status: .badRequest)
         }
         await store.applyMarks(
-            id, body.marks, updatedAt: await observer.summary(for: id)?.updatedAt)
+            id, body.marks, updatedAt: await observer.summary(for: id)?.updatedAt ?? body.updatedAt)
         if body.read == .seen {
             let now = Date()
             Task {
@@ -984,6 +986,16 @@ func registerRoutes(
             return jsonResponse(["error": "not found"], status: .notFound)
         }
         return jsonResponse(["ok": true])
+    }
+
+    router.post("marks/lookup") { request, _ in
+        guard let body = try? await decodeBody(MarksLookup.self, request),
+            body.ids.count <= MarksLookup.limit
+        else {
+            return jsonResponse(["error": "bad request"], status: .badRequest)
+        }
+        let found = await store.readMarks(of: body.ids)
+        return jsonResponse(MarksLookupAnswer(marks: found.mapValues { .init(readAt: $0) }))
     }
 
     router.delete("sessions/:id") { _, context in
