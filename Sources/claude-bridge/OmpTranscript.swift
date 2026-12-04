@@ -198,6 +198,9 @@ enum OmpTranscript {
             opening.directory = row.text("cwd")
             opening.began = row.text("timestamp").flatMap(BridgeTimestamps.date)
             opening.continues = row.text("continuationOf")
+            if let title = row.text("title")?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+                opening.title = title
+            }
         case "title", "title_change":
             if let title = row.text("title")?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
                 opening.title = title

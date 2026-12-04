@@ -22,7 +22,8 @@ struct AgentInstallRequest: Codable, Sendable {
 /// The routes that are about the machine rather than one conversation: the ACP agents it hosts
 /// beside Claude, and the schedules it keeps.
 func registerMachineRoutes(
-    _ router: Router<BridgeRequestContext>, agents: AgentService, scheduler: Scheduler
+    _ router: Router<BridgeRequestContext>, agents: AgentService, conversations: AgentConversations,
+    scheduler: Scheduler
 ) {
     @Sendable func failure(_ error: Error) -> Response {
         jsonResponse(["error": String(describing: error)], status: .unprocessableContent)
@@ -39,6 +40,10 @@ func registerMachineRoutes(
 
     router.get("agents/:id/commands") { _, context in
         jsonResponse(await agents.commands(agentID(context)))
+    }
+
+    router.get("agents/:id/former-ids") { _, context in
+        jsonResponse(await conversations.formerIDs(of: agentID(context)))
     }
 
     router.get("agents/registry") { _, _ in

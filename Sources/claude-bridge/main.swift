@@ -201,19 +201,27 @@ await updater.resume()
 await updater.startAutomation()
 let stateDirectory = storeURL.deletingLastPathComponent()
 let agentService = AgentService(home: home, stateDirectory: stateDirectory)
-await agentService.observe { Task { await hub.publish(.machine(topic: "agents")) } }
+await agentService.observe {
+    Task {
+        await store.noteStandIn(await agentService.standInModel())
+        await hub.publish(.machine(topic: "agents"))
+    }
+}
 await store.attach(agents: agentService)
+await store.noteStandIn(await agentService.standInModel())
 let agentConversations = AgentConversations(
     agents: agentService, workdir: workdir, stateDirectory: stateDirectory)
 await store.resolveAgentSessions { [agentConversations] id, agent in
     await agentConversations.sessionToResume(id, agent: agent)
 }
+await agentConversations.observeInheritedMarks { marks in await store.inheritMarks(marks) }
 await observer.attach(conversations: agentConversations)
 Task { await agentConversations.run() }
 let scheduler = Scheduler(
     url: stateDirectory.appendingPathComponent("schedules.json"), store: store)
 await scheduler.start()
-registerMachineRoutes(router, agents: agentService, scheduler: scheduler)
+registerMachineRoutes(
+    router, agents: agentService, conversations: agentConversations, scheduler: scheduler)
 let expertStore = ExpertStore(
     root: stateDirectory.appendingPathComponent("experts"), store: store, claudePath: claudePath)
 await expertStore.observe { Task { await hub.publish(.machine(topic: "experts")) } }

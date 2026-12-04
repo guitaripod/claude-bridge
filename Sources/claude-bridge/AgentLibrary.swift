@@ -22,6 +22,15 @@ struct AgentTranscript: Sendable, Equatable {
     var model: String?
 }
 
+/// What a server that hosted an agent before this bridge did kept about the agent's
+/// conversations, in the ids they go by here.
+struct AgentInheritance: Sendable, Equatable {
+    /// The person's marks, by conversation.
+    var marks: [String: SessionMarks] = [:]
+    /// The conversation each id that server listed is.
+    var formerIDs: [String: String] = [:]
+}
+
 /// Where the conversations an agent holds are read from. Most agents are asked over ACP
 /// (``AcpLibrary``); one whose own files say more than it does over ACP is read from those
 /// (``OmpLibrary``). Either way the bridge only finds these conversations, it does not own them.
@@ -36,8 +45,12 @@ protocol AgentLibrary: Sendable {
     /// The agent's own id for the session a conversation goes on in, which is the conversation's
     /// id unless the agent moved the conversation to another session since.
     func sessionToResume(_ id: String) async -> String
+    /// What an earlier server kept about these conversations, as of the last page read. Empty
+    /// for an agent this bridge was the first to host.
+    func inheritance() async -> AgentInheritance
 }
 
 extension AgentLibrary {
     func sessionToResume(_ id: String) async -> String { id }
+    func inheritance() async -> AgentInheritance { AgentInheritance() }
 }

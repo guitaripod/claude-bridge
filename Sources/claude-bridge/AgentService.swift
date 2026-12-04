@@ -238,15 +238,27 @@ actor AgentService {
         }
     }
 
+    /// What a conversation that names no model runs on a machine without Claude Code: the
+    /// first agent somebody added that is ready, on the model it is set to.
+    func standInModel() -> String? {
+        ledger.added.lazy.compactMap { id -> String? in
+            guard let probe = self.ledger.probes[id], probe.state == "ready" else { return nil }
+            return "\(id)/\(probe.currentModel ?? Self.defaultModelID)"
+        }.first
+    }
+
     /// Whether the agent branches a session of its own, as far as its last proof heard.
     func forksSessions(_ id: String) -> Bool { ledger.probes[id]?.forksSessions == true }
 
     /// Where the agent's own conversations are read from.
     nonisolated func library(for agent: HostedAgent, workdir: String, attachments: URL) -> any AgentLibrary {
         if agent.id == AgentRecipes.ohMyPi {
+            let environment = ProcessInfo.processInfo.environment
             return OmpLibrary(
-                root: OmpLibrary.sessionsDirectory(
-                    home: home, environment: ProcessInfo.processInfo.environment))
+                root: OmpLibrary.sessionsDirectory(home: home, environment: environment),
+                predecessor: OmpLibrary.Predecessor(
+                    directory: OmpBridgeLedger.directory(home: home, environment: environment),
+                    kept: directory.appendingPathComponent("omp-takeover.json")))
         }
         return AcpLibrary(agent: agent, agents: self, workdir: workdir, attachments: attachments)
     }

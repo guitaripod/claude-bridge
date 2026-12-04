@@ -61,6 +61,7 @@ actor SessionStore {
     let cardFeed = CardFeed()
     let devicePusher: DevicePusher
     private var hiddenTranscripts: Set<String>
+    private var standInModel: String?
     private var marks: MarksLedger
     private var marksDirty = false
     /// Counted, not a set: a `--fork-session` turn resumes its parent's Claude id, so parent and
@@ -165,6 +166,27 @@ actor SessionStore {
     private weak var index: TranscriptIndex?
 
     func attach(agents: AgentService) { agentService = agents }
+
+    /// Told what the first ready agent would run, each time the agents change.
+    func noteStandIn(_ model: String?) { standInModel = model }
+
+    /// Whether Claude Code is on this machine. Asked each time: somebody may install it while
+    /// the bridge runs.
+    var hasClaude: Bool { FileManager.default.isExecutableFile(atPath: runner.claudePath) }
+
+    /// The model a conversation that names none runs: what this machine's own Claude would, and
+    /// on a machine without Claude Code the first ready agent's, so a chat started there works
+    /// instead of failing on a program that is not installed.
+    func modelForNewChats() -> String {
+        if !hasClaude, let standInModel { return standInModel }
+        return defaults.model()
+    }
+
+    /// The effort that goes with ``modelForNewChats()``. A hosted agent keeps its own.
+    private func effortForNewChats() -> String {
+        if !hasClaude, standInModel != nil { return "" }
+        return defaults.effort()
+    }
 
     func observeTurnEnds(_ observer: @escaping @Sendable (String, TurnEndNote) async -> Void) {
         turnEndObserver = observer
@@ -469,6 +491,15 @@ actor SessionStore {
         return true
     }
 
+    /// Takes in the marks a server that hosted an agent before this bridge kept for the agent's
+    /// conversations. Each mark goes to its later decision, so this is safe to repeat for as
+    /// long as that server is still written to.
+    func inheritMarks(_ inherited: [String: SessionMarks], now: Date = Date()) {
+        let bookmarked = marks.savedIDs
+        guard marks.merge(inherited, now: now) else { return }
+        persistMarks(bookmarkedBefore: bookmarked)
+    }
+
     /// The read marks held for conversations by id, whoever hosts them.
     func readMarks(of ids: [String], now: Date = Date()) -> [String: Date] {
         let (found, moved) = marks.readMarks(of: ids, now: now)
@@ -526,8 +557,8 @@ actor SessionStore {
             title: request.title ?? "New chat",
             directory: Self.normalizedDirectory(request.directory),
             claudeSessionID: nil,
-            model: request.model ?? defaults.model(),
-            effort: request.effort ?? defaults.effort(),
+            model: request.model ?? modelForNewChats(),
+            effort: request.effort ?? (request.model == nil ? effortForNewChats() : defaults.effort()),
             createdAt: now, updatedAt: now, messages: [], lastCostUSD: nil, lastTokens: nil,
             pendingFork: nil)
         session.clientFeatures = features

@@ -56,6 +56,9 @@ actor AgentConversations {
     /// in each, kept on disk from the first time the conversation is opened.
     private var names: [String: String]
     private let namesURL: URL
+    /// What an earlier server kept about each agent's conversations, as its library last said.
+    private var inherited: [String: AgentInheritance] = [:]
+    private var onInheritedMarks: (@Sendable ([String: SessionMarks]) async -> Void)?
 
     /// How long after somebody last asked for the list the newest page keeps being read.
     static let interestWindow: TimeInterval = 90
@@ -78,6 +81,22 @@ actor AgentConversations {
     }
 
     func observe(_ change: @escaping @Sendable () -> Void) { onChange = change }
+
+    /// Hands over the marks an earlier server kept for an agent's conversations, each time a
+    /// listing finds that they moved.
+    func observeInheritedMarks(_ take: @escaping @Sendable ([String: SessionMarks]) async -> Void) {
+        onInheritedMarks = take
+    }
+
+    /// The conversation each id an earlier server listed for this agent is, for an app that
+    /// kept something of its own under the old id. The agent is listed first when it has not
+    /// been since the bridge started.
+    func formerIDs(of agent: String) async -> [String: String] {
+        if inherited[agent] == nil, let hosted = await agents.hostedAgents().first(where: { $0.id == agent }) {
+            if await list(hosted, whole: true) { onChange?() }
+        }
+        return inherited[agent]?.formerIDs ?? [:]
+    }
 
     /// An app that shows these conversations opened or closed its stream. While one is open
     /// the list is kept fresh, as it is for a while after a request for it.
@@ -271,6 +290,7 @@ actor AgentConversations {
         }
         for id in libraries.keys where !known.contains(id) {
             librarians[id] = nil
+            inherited[id] = nil
             await libraries.removeValue(forKey: id)?.rest()
         }
         for agent in hosted {
@@ -310,6 +330,7 @@ actor AgentConversations {
         }
         failedAt[agent.id] = nil
         listedAt[agent.id] = Date()
+        await inherit(from: library, of: agent)
         guard whole || complete else { return changed }
         walkedAt[agent.id] = Date()
         guard complete else { return changed }
@@ -320,6 +341,16 @@ actor AgentConversations {
             changed = true
         }
         return changed
+    }
+
+    /// Keeps what the library says an earlier server knew, and hands on the marks when they
+    /// are news.
+    private func inherit(from library: any AgentLibrary, of agent: HostedAgent) async {
+        let said = await library.inheritance()
+        let before = inherited[agent.id]
+        inherited[agent.id] = said
+        guard said.marks != (before?.marks ?? [:]) else { return }
+        await onInheritedMarks?(said.marks)
     }
 
     /// Records one listed conversation and answers whether that told the bridge anything. A

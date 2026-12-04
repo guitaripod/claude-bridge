@@ -4,6 +4,12 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.48.0 — 2026-12-04
+
+- A machine that ran omp-bridge keeps what omp-bridge knew. Add Oh My Pi here and every chat is listed as you left it: under the name it had (the transcripts hold none), with its pin, bookmark, archive and read mark, and the chats you deleted stay gone, which Oh My Pi itself never forgets. What is taken over is kept by this bridge, so removing omp-bridge later changes nothing. A mark made here since wins over an older one from there, and omp-bridge can keep running beside this bridge for a device that still talks to it. `GET /agents/:id/former-ids` answers which conversation each of omp-bridge's own chat ids was.
+- A machine without Claude Code is a machine like any other. A chat that names no model starts on the first agent that is ready (opencode, Oh My Pi or any other), `GET /status` says `claudeInstalled: false` and names that agent's model, and the installer no longer asks for Claude Code when another agent is on the computer.
+- A session Oh My Pi named itself goes by that name.
+
 ## 1.47.0 — 2026-12-04
 
 - A chat with opencode or Oh My Pi shows how full its context is and what it has cost. The agent's own count is kept on the conversation after every turn, and the context reading answers it, so the ring and the cost stop being empty for these chats.

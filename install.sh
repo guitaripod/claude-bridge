@@ -610,17 +610,31 @@ preflight_tailscale() {
   esac
 }
 
-# The bridge is only a doorway: the conversation happens in Claude Code, which has to be on this
-# computer and signed in. Whether it is signed in comes from the CLI's own answer; a CLI too old to
-# give one is not reported as signed out.
+# The agents the bridge hosts besides Claude Code that are on this computer, as a person reads
+# them. A machine with one of these needs no Claude Code: the bridge starts conversations on it.
+other_agents() {
+  local found=""
+  { command -v opencode >/dev/null 2>&1 || [ -x "$HOME/.opencode/bin/opencode" ]; } && found="opencode"
+  { command -v omp >/dev/null 2>&1 || [ -x "$HOME/.bun/bin/omp" ]; } && found="${found:+$found and }Oh My Pi"
+  printf '%s' "$found"
+}
+
+# The bridge is only a doorway: the conversation happens in an agent, which has to be on this
+# computer and signed in. Whether Claude Code is signed in comes from the CLI's own answer; a CLI
+# too old to give one is not reported as signed out.
 preflight_agent() {
-  local claude="" output="" candidate
+  local claude="" output="" candidate others
   for candidate in "${BRIDGE_CLAUDE:-}" "$(command -v claude 2>/dev/null || true)" "$HOME/.local/bin/claude"; do
     [ -n "$candidate" ] && [ -x "$candidate" ] && { claude="$candidate"; break; }
   done
   if [ -z "$claude" ]; then
     say "  Claude Code: not installed"
-    add_left "Install Claude Code on this computer (https://docs.claude.com/en/docs/claude-code/setup), then run  claude  once and sign in."
+    others="$(other_agents)"
+    if [ -n "$others" ]; then
+      say "  Also on this computer: $others. Tailscode offers to add what it finds here."
+    else
+      add_left "Install an agent on this computer: Claude Code (https://docs.claude.com/en/docs/claude-code/setup, then run  claude  once and sign in), opencode (https://opencode.ai) or Oh My Pi (https://github.com/can1357/oh-my-pi)."
+    fi
     return 0
   fi
   output="$(bounded 20 "$claude" auth status --json 2>/dev/null </dev/null || true)"

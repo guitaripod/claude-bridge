@@ -301,6 +301,60 @@ import Testing
         #expect(ledger.entries.isEmpty)
     }
 
+    @Test func marksOfTwoKeepersGoToTheLaterDecisionEachOnItsOwn() {
+        var mine = SessionMarks()
+        mine.pinned = MarkDecision(on: false, at: at(-30))
+        mine.saved = MarkDecision(on: true, at: at(-90))
+        mine.readAt = at(-50)
+        mine.readDecided = at(-50)
+        mine.listedAt = at(-10)
+        var theirs = SessionMarks()
+        theirs.pinned = MarkDecision(on: true, at: at(-60))
+        theirs.saved = MarkDecision(on: false, at: at(-20))
+        theirs.archived = MarkDecision(on: true, at: at(-70))
+        theirs.readAt = at(-40)
+        theirs.readDecided = at(-40)
+        theirs.listedAt = at(-500)
+        let merged = mine.merging(theirs)
+        #expect(merged.pinned == MarkDecision(on: false, at: at(-30)))
+        #expect(merged.saved == MarkDecision(on: false, at: at(-20)))
+        #expect(merged.archived == MarkDecision(on: true, at: at(-70)))
+        #expect(merged.readAt == at(-40))
+        #expect(merged.readDecided == at(-40))
+        #expect(merged.listedAt == at(-10))
+        #expect(theirs.merging(mine).pinned == merged.pinned)
+        #expect(theirs.merging(mine).readAt == merged.readAt)
+    }
+
+    @Test func anOlderLookFromAnotherKeeperDoesNotUndoALaterOne() {
+        var mine = SessionMarks()
+        mine.readAt = at(-10)
+        mine.readDecided = at(-10)
+        var theirs = SessionMarks()
+        theirs.readAt = at(-300)
+        theirs.readDecided = at(-300)
+        #expect(mine.merging(theirs).readAt == at(-10))
+        #expect(SessionMarks().merging(theirs).readAt == at(-300))
+    }
+
+    @Test func foldingAnotherKeepersMarksInTwiceChangesNothingTheSecondTime() {
+        var ledger = MarksLedger()
+        ledger.apply(MarkChange(pinned: true, at: at(-30)), to: "mine", updatedAt: nil, now: now)
+        var theirs = SessionMarks()
+        theirs.saved = MarkDecision(on: true, at: at(-60))
+        theirs.listedAt = at(-9000)
+        let changed = ledger.merge(["mine": theirs, "new": theirs], now: now)
+        #expect(changed)
+        #expect(ledger.entries["mine"]?.pinned?.on == true)
+        #expect(ledger.entries["mine"]?.saved?.on == true)
+        #expect(ledger.entries["new"]?.saved?.on == true)
+        #expect(ledger.entries["new"]?.listedAt == now)
+        let held = ledger
+        let changedAgain = ledger.merge(["mine": theirs, "new": theirs], now: at(600))
+        #expect(!changedAgain)
+        #expect(ledger == held)
+    }
+
     @Test func pruneForgetsOnlyWhatNothingHasListedForAMonth() {
         var ledger = MarksLedger()
         for id in ["gone", "listed", "recent"] {

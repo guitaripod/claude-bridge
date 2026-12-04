@@ -242,6 +242,8 @@ check "--no-service: no unit or launch agent is written" test ! -e "$HOME_DIR/.c
 check "--no-service: no service manager is called" test ! -s "$SERVICE_LOG"
 expect_has "$OUT" "Tailscale: not installed" "pre-flight: reports a missing Tailscale"
 expect_has "$OUT" "Claude Code: not installed" "pre-flight: reports a missing Claude Code"
+expect_has "$OUT" "Install an agent on this computer: Claude Code" "ending: a computer with no agent is told to install one"
+expect_has "$OUT" "opencode (https://opencode.ai) or Oh My Pi" "ending: and every agent the bridge hosts is named"
 expect_has "$OUT" "What is left to do" "ending: lists what is left"
 expect_has "$OUT" "https://tailscale.com/download" "ending: says where to get Tailscale"
 expect_has "$OUT" "Then run  $STATE/bin/claude-bridge pair  to show the code your phone scans." "ending: says how to get the code once Tailscale is up"
@@ -317,6 +319,24 @@ expect_has "$OUT" "Tailscale: connected" "pre-flight: a connected Tailscale is n
 expect_has "$OUT" "Claude Code: installed and signed in" "pre-flight: a signed-in Claude Code is named"
 expect_has "$OUT" "Nothing else is left to do" "ending: an empty list says so"
 expect_has "$OUT" "http://100.64.0.7:$SERVER_PORT" "ending: the address is the tailnet one"
+
+fresh_home
+shim tailscale 'case "$1" in status) echo "100.64.0.7 box tester linux -"; exit 0;; ip) echo 100.64.0.7;; esac'
+shim opencode 'echo 2.0.32'
+BASE="" PORT="" ENV_EXTRA="BRIDGE_TAILSCALE=$SHIMS/tailscale" install --no-service
+expect_has "$OUT" "Claude Code: not installed" "no Claude Code: said plainly"
+expect_has "$OUT" "Also on this computer: opencode. Tailscode offers to add what it finds here." "no Claude Code: the agent that is here is named"
+expect_lacks "$OUT" "Install an agent on this computer" "no Claude Code: nothing is asked for when another agent is here"
+expect_has "$OUT" "Nothing else is left to do" "no Claude Code: the computer is ready"
+
+fresh_home
+shim tailscale 'case "$1" in status) echo "100.64.0.7 box tester linux -"; exit 0;; ip) echo 100.64.0.7;; esac'
+shim opencode 'echo 2.0.32'
+mkdir -p "$HOME_DIR/.bun/bin"
+printf '#!/bin/sh\necho 18.18.6\n' >"$HOME_DIR/.bun/bin/omp"
+chmod 755 "$HOME_DIR/.bun/bin/omp"
+BASE="" PORT="" ENV_EXTRA="BRIDGE_TAILSCALE=$SHIMS/tailscale" install --no-service
+expect_has "$OUT" "Also on this computer: opencode and Oh My Pi." "no Claude Code: an agent outside the PATH is found where it installs itself"
 
 fresh_home
 BASE="$SERVER/badsum" PORT="" ENV_EXTRA="" install --no-service

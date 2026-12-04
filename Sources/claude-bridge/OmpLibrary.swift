@@ -1,9 +1,19 @@
 import Foundation
 
 /// Oh My Pi's conversations, read from the transcripts it writes under its sessions directory
-/// (``OmpTranscript``). Nothing is started and nothing is written: a listing is one `lstat` a
-/// file, and a file is opened again only when its date has moved.
+/// (``OmpTranscript``). Nothing is started and nothing of Oh My Pi's is written: a listing is
+/// one `lstat` a file, and a file is opened again only when its date has moved.
+///
+/// On a machine where omp-bridge hosted Oh My Pi, what that server knew and the transcripts do
+/// not say is taken over (``OmpTakeover``): the names it gave, the conversations deleted there
+/// and the person's marks.
 actor OmpLibrary: AgentLibrary {
+    /// Where omp-bridge left its state, and where this bridge keeps what it took over from it.
+    struct Predecessor: Sendable, Equatable {
+        var directory: String
+        var kept: URL
+    }
+
     private struct Shelved {
         var modified: Date
         var opening: OmpTranscript.Opening
@@ -16,8 +26,17 @@ actor OmpLibrary: AgentLibrary {
     /// The session each conversation goes on in, by the conversation's id, where that is not
     /// the session the conversation began as.
     private var movedTo: [String: String] = [:]
+    private let predecessor: Predecessor?
+    private var takeover: OmpTakeover
+    private var inherited = AgentInheritance()
+    private var ledgerStamp: [Date?]?
 
-    init(root: String) { self.root = root }
+    init(root: String, predecessor: Predecessor? = nil) {
+        self.root = root
+        self.predecessor = predecessor
+        takeover = predecessor.map { OmpTakeover.load(from: $0.kept) } ?? OmpTakeover()
+        inherited.formerIDs = takeover.formerIDs
+    }
 
     /// Where Oh My Pi keeps its sessions for this user, wherever its own settings moved that.
     static func sessionsDirectory(home: String, environment: [String: String]) -> String {
@@ -54,12 +73,42 @@ actor OmpLibrary: AgentLibrary {
         }
         paths = newest.mapValues(\.path)
         movedTo = newest.filter { $0.key != $0.value.id }.mapValues(\.id)
-        let rows = newest.map { id, copy in
-            AgentSessionRow(
-                id: id, directory: copy.shelved.opening.directory, title: Self.title(copy.shelved.opening),
+        takeOver(on: Self.shelf(of: copies))
+        let rows = newest.compactMap { id, copy -> AgentSessionRow? in
+            guard !takeover.hidden.contains(id) else { return nil }
+            return AgentSessionRow(
+                id: id, directory: copy.shelved.opening.directory, title: title(of: id, copy.shelved.opening),
                 updatedAt: copy.moved)
         }.sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
         return AgentSessionPage(rows: rows, nextCursor: nil)
+    }
+
+    func inheritance() async -> AgentInheritance { inherited }
+
+    /// Reads omp-bridge's ledger when it was written since the last reading, and keeps what it
+    /// says of the conversations on the shelf. A ledger that is gone or cannot be read changes
+    /// nothing: what was taken over before stays.
+    private func takeOver(on shelf: OmpTakeover.Shelf) {
+        guard let predecessor else { return }
+        let stamp = OmpBridgeLedger.stamp(directory: predecessor.directory)
+        guard stamp != ledgerStamp else { return }
+        ledgerStamp = stamp
+        guard let ledger = OmpBridgeLedger.read(directory: predecessor.directory) else { return }
+        let before = takeover
+        takeover.take(ledger, on: shelf)
+        if takeover != before { takeover.write(to: predecessor.kept) }
+        inherited = AgentInheritance(
+            marks: takeover.marks(in: ledger, on: shelf), formerIDs: takeover.formerIDs)
+    }
+
+    private static func shelf(of copies: [String: Copy]) -> OmpTakeover.Shelf {
+        var shelf = OmpTakeover.Shelf()
+        for copy in copies.values {
+            let conversation = conversation(of: copy, among: copies)
+            shelf.bySession[copy.id] = conversation
+            shelf.byFile[copy.path] = conversation
+        }
+        return shelf
     }
 
     /// One file of a conversation. A conversation is more than one file once Oh My Pi moved it:
@@ -89,7 +138,7 @@ actor OmpLibrary: AgentLibrary {
         guard let path = paths[row.id] else { return nil }
         let reading = OmpTranscript.read(atPath: path)
         return AgentTranscript(
-            messages: reading.messages, title: Self.title(reading.opening), model: reading.opening.model)
+            messages: reading.messages, title: title(of: row.id, reading.opening), model: reading.opening.model)
     }
 
     func delete(_ id: String) async -> Bool { false }
@@ -113,10 +162,15 @@ actor OmpLibrary: AgentLibrary {
         return fresh
     }
 
-    /// A transcript names itself after the first thing said in it from the moment it is found:
-    /// Oh My Pi writes an empty title row at the top of every session.
-    private static func title(_ opening: OmpTranscript.Opening) -> String? {
+    /// What a conversation is called: the name a person chose for it in omp-bridge, else the
+    /// one Oh My Pi gave the session, else the one omp-bridge's model gave it, else the first
+    /// thing said in it, which names a transcript from the moment it is found. Oh My Pi writes
+    /// an empty title row at the top of every session.
+    private func title(of conversation: String, _ opening: OmpTranscript.Opening) -> String? {
+        let kept = takeover.names[conversation]
+        if let kept, kept.chosen { return kept.title }
         if let title = opening.title { return title }
+        if let kept { return kept.title }
         guard let said = opening.firstSaid else { return nil }
         let made = SessionStore.deriveTitle(said, fallback: "")
         return made.isEmpty ? nil : made

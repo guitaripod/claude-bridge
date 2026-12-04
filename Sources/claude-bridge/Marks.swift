@@ -71,6 +71,28 @@ struct SessionMarks: Codable, Sendable, Equatable {
         slot = MarkDecision(on: on, at: at)
     }
 
+    /// These marks with another keeper's folded in, for a conversation two servers on one machine
+    /// kept marks for. Each mark goes to whichever decision was made later, as it would had both
+    /// decisions arrived here; when this bridge last listed the conversation stays its own.
+    func merging(_ other: SessionMarks) -> SessionMarks {
+        var merged = self
+        merged.saved = Self.later(saved, other.saved)
+        merged.pinned = Self.later(pinned, other.pinned)
+        merged.archived = Self.later(archived, other.archived)
+        let theirsIsLater = (other.readDecided ?? .distantPast) > (readDecided ?? .distantPast)
+        if theirsIsLater || (readAt == nil && readDecided == nil) {
+            merged.readAt = other.readAt ?? readAt
+            merged.readDecided = other.readDecided ?? readDecided
+        }
+        return merged
+    }
+
+    private static func later(_ mine: MarkDecision?, _ theirs: MarkDecision?) -> MarkDecision? {
+        guard let theirs else { return mine }
+        guard let mine else { return theirs }
+        return theirs.at > mine.at ? theirs : mine
+    }
+
     /// Dates travel as whole seconds, so a time kept finer than that would not survive a restart
     /// and a decision would compare differently before and after one.
     static func wholeSeconds(_ date: Date) -> Date {
@@ -110,6 +132,22 @@ struct MarksLedger: Sendable, Equatable {
 
     @discardableResult
     mutating func remove(_ id: String) -> Bool { entries.removeValue(forKey: id) != nil }
+
+    /// Folds in the marks another keeper holds for these conversations (``SessionMarks/merging(_:)``).
+    /// Folding the same marks in again changes nothing. Returns whether anything changed.
+    @discardableResult
+    mutating func merge(_ others: [String: SessionMarks], now: Date = Date()) -> Bool {
+        var changed = false
+        for (id, theirs) in others {
+            let before = entries[id]
+            var merged = (before ?? SessionMarks()).merging(theirs)
+            merged.listedAt = before?.listedAt ?? SessionMarks.wholeSeconds(now)
+            guard merged != before else { continue }
+            entries[id] = merged
+            changed = true
+        }
+        return changed
+    }
 
     /// The summary with all five marks stamped on. `pinned` and `archived` are always present,
     /// because their presence is how a client tells *not pinned* from *this bridge cannot say*.

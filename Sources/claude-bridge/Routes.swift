@@ -236,6 +236,10 @@ struct BridgeStatus: Encodable {
     /// the session and its stream as `permissions`, and answered at
     /// `POST /sessions/:id/permissions/:ask`.
     var permissions = 1
+    /// Whether Claude Code is on this machine. Where it is not, `model` names what the first
+    /// ready agent runs, and a client offers none of Claude's models and asks for no sign-in.
+    /// A bridge that does not say is one that takes Claude Code to be there.
+    var claudeInstalled = true
 }
 
 /// The answer to a permission card: `once`, `always` or `reject`.
@@ -291,11 +295,12 @@ func registerRoutes(
     router.get("status") { _, context in
         jsonResponse(
             BridgeStatus(
-                agent: "claude", model: defaults.model(),
+                agent: "claude", model: await store.modelForNewChats(),
                 version: BridgeVersion.describe(source: BridgeVersion.sourceDirectory()),
                 authenticated: await auth.status().loggedIn,
                 access: context.access,
-                proto: 2, epoch: await hub.epoch, turnWait: 2, marks: 2, queue: 1))
+                proto: 2, epoch: await hub.epoch, turnWait: 2, marks: 2, queue: 1,
+                claudeInstalled: await store.hasClaude))
     }
 
     /// One sequenced stream of everything: session deltas, list rows, agents, statuses. Every
