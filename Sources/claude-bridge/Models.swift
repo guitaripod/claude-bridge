@@ -299,6 +299,13 @@ struct Session: Codable, Sendable, Equatable {
     /// Stamped when a session is served, never stored: what the open turn's agent is waiting
     /// on the person's leave for.
     var permissions: [PermissionAsk]? = nil
+    /// The revert standing on the conversation: it is wound back to one of the person's
+    /// messages, which stays in ``messages`` with everything after it until their next message
+    /// makes the revert final or a restore undoes it.
+    var revert: SessionRevert? = nil
+    /// Stamped when a session is served, never stored: the conversation's agent can wind it
+    /// back, so a client offers that on the person's messages. Absent where it cannot.
+    var canRevert: Bool? = nil
 
     var summary: SessionSummary {
         SessionSummary(
@@ -515,6 +522,11 @@ struct SendRequest: Codable, Sendable {
     var attachments: [SendAttachment]?
 }
 
+/// `POST /sessions/:id/revert`: the person's message a conversation is wound back to.
+struct RevertRequest: Codable, Sendable {
+    var messageID: String
+}
+
 /// An uploaded file accompanying a prompt. The bridge writes it to disk and
 /// references its path in the prompt so headless Claude can `Read` it — the
 /// Read tool renders images natively, which gives true vision input.
@@ -589,6 +601,12 @@ enum BridgeEvent: Codable, Sendable {
     /// What the open turn's agent is waiting on the person's leave for. Always the whole list,
     /// empty once nothing is asked, so a client that missed a frame is right after the next.
     case permissions([PermissionAsk])
+    /// The conversation was wound back to one of the person's messages, or, `nil`, the revert
+    /// was undone and what it set aside is in effect again.
+    case revert(SessionRevert?)
+    /// The standing revert was made final: the messages from `messageID` on are gone from the
+    /// conversation for good. Distinct from a revert undone, which brings them back.
+    case revertCommitted(messageID: String)
 
     private enum CodingKeys: String, CodingKey {
         case type, message, messageID, delta, tool, status, error, goal, phase, interruption
@@ -597,6 +615,7 @@ enum BridgeEvent: Codable, Sendable {
         case retry
         case chapters, revision
         case permissions
+        case revert
     }
 
     func encode(to encoder: Encoder) throws {
@@ -649,6 +668,12 @@ enum BridgeEvent: Codable, Sendable {
         case .permissions(let asks):
             try c.encode("permissions", forKey: .type)
             try c.encode(asks, forKey: .permissions)
+        case .revert(let revert):
+            try c.encode("revert", forKey: .type)
+            try c.encodeIfPresent(revert, forKey: .revert)
+        case .revertCommitted(let messageID):
+            try c.encode("revertCommitted", forKey: .type)
+            try c.encode(messageID, forKey: .messageID)
         }
     }
 
@@ -693,6 +718,9 @@ enum BridgeEvent: Codable, Sendable {
                 revision: try c.decodeIfPresent(Int.self, forKey: .revision) ?? 0)
         case "permissions":
             self = .permissions(try c.decodeIfPresent([PermissionAsk].self, forKey: .permissions) ?? [])
+        case "revert": self = .revert(try c.decodeIfPresent(SessionRevert.self, forKey: .revert))
+        case "revertCommitted":
+            self = .revertCommitted(messageID: try c.decode(String.self, forKey: .messageID))
         default: self = .error(try c.decode(String.self, forKey: .error))
         }
     }

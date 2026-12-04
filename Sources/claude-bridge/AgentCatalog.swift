@@ -59,6 +59,9 @@ struct AgentRecipe: Sendable {
     /// Whether the agent asks leave only where the person's own settings for it say to, so that
     /// what it asks is worth a card.
     var passesOnPermissions = false
+    /// How the agent winds a conversation back to one of the person's messages and puts the
+    /// files it changed since back, for an agent that can. ACP has no word for it.
+    var rewinds: AgentRewindStyle?
 }
 
 struct AgentKeySpec: Sendable, Codable, Equatable {
@@ -324,7 +327,8 @@ enum AgentRecipes {
         AgentRecipe(
             id: "github-copilot-cli", name: "GitHub Copilot", commands: ["copilot"], args: ["--acp"]),
         AgentRecipe(
-            id: "opencode", name: "opencode", commands: ["opencode"], args: ["acp"], passesOnPermissions: true),
+            id: "opencode", name: "opencode", commands: ["opencode"], args: ["acp"], passesOnPermissions: true,
+            rewinds: .opencodeAPI),
         AgentRecipe(
             id: ohMyPi, name: "Oh My Pi", commands: ["omp"], args: ["acp"],
             website: "https://github.com/can1357/oh-my-pi"),

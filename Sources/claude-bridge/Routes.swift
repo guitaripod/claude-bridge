@@ -283,11 +283,26 @@ func registerRoutes(
     @Sendable func caughtUp(_ session: Session) async -> Session {
         guard let conversations, let agentID = session.agentSessionID,
             let row = await conversations.currentRow(agentID),
-            await store.agentCopyMoved(session.id, to: row.updatedAt),
-            let history = await conversations.history(of: agentID)
+            await store.agentCopyMoved(session.id, to: row.updatedAt)
         else { return session }
-        await store.mergeAgentHistory(session.id, history)
+        await store.followAgentRevert(session.id)
+        if let history = await conversations.history(of: agentID) {
+            await store.mergeAgentHistory(session.id, history)
+        }
         return await store.get(session.id) ?? session
+    }
+
+    /// What a request to wind a conversation back, or to undo that, is answered with.
+    @Sendable func revertResponse(_ outcome: SessionStore.RevertOutcome) -> Response {
+        switch outcome {
+        case .reverted(let revert): return jsonResponse(revert)
+        case .restored: return jsonResponse(["ok": true])
+        case .unknownSession: return jsonResponse(["error": "not found"], status: .notFound)
+        case .busy:
+            return jsonResponse(
+                ["error": "This conversation has a turn running. Stop it first."], status: .conflict)
+        case .refused(let words): return jsonResponse(["error": words], status: .unprocessableContent)
+        }
     }
 
     router.get("health") { _, _ in "ok" }
@@ -735,6 +750,7 @@ func registerRoutes(
             if live.turnOpen { session.retry = await store.retryWait(for: id) }
             let asks = await store.heldPermissions(id)
             if !asks.isEmpty { session.permissions = asks }
+            if await store.canRevert(session) { session.canRevert = true }
             if let partial = await store.liveTurnMessage(id) {
                 session.messages.append(partial)
             } else if let claudeID = session.claudeSessionID,
@@ -777,6 +793,7 @@ func registerRoutes(
             await conversations?.noteInterest()
             found.active = false
             found.turnOpen = false
+            if await store.canRevert(found) { found.canRevert = true }
             return validatedJSONResponse(found, request: request)
         }
         return jsonResponse(["error": "not found"], status: .notFound)
@@ -1130,6 +1147,23 @@ func registerRoutes(
         case .unknownAsk:
             return jsonResponse(["error": "Nothing is asking that any more."], status: .notFound)
         }
+    }
+
+    /// Winds a conversation with an agent that can back to one of the person's messages
+    /// (`{"messageID": …}`), answered with the revert now standing; DELETE undoes it. A turn
+    /// holding the conversation is `409`, which a client that just pressed Stop asks again.
+    router.post("sessions/:id/revert") { request, context in
+        let id = context.parameters.get("id") ?? ""
+        guard let body = try? await decodeBody(RevertRequest.self, request) else {
+            return jsonResponse(["error": "bad request"], status: .badRequest)
+        }
+        await adoptIfNeeded(id)
+        return revertResponse(await store.revert(id, to: body.messageID))
+    }
+
+    router.delete("sessions/:id/revert") { _, context in
+        let id = context.parameters.get("id") ?? ""
+        return revertResponse(await store.restoreRevert(id))
     }
 
     router.post("sessions/:id/abort") { _, context in

@@ -465,6 +465,173 @@ actor SessionStore {
         return true
     }
 
+    // MARK: - Winding a conversation back
+
+    enum RevertOutcome: Sendable, Equatable {
+        case reverted(SessionRevert)
+        case restored
+        case unknownSession
+        /// A turn holds the conversation, or another revert is under way: asked again in a
+        /// moment, it may go through.
+        case busy
+        case refused(String)
+    }
+
+    static let cannotRevert = "This conversation's agent cannot wind it back."
+    static let revertNeedsAnswer = "The agent is waiting on an answer. Answer or dismiss its question first."
+    static let revertNotAPrompt = "A conversation is wound back to one of your own messages."
+    static let revertNotHeld =
+        "The agent holds no record of that message, so it cannot be wound back to. Pick the message before or after it."
+
+    /// Conversations whose agent is being asked to wind them back, or to undo that, right now.
+    /// A message sent meanwhile waits in the queue and starts once the agent has answered.
+    private var rewinding: Set<String> = []
+
+    /// Answers what winds an agent's conversations back, in place of asking the agents on the
+    /// machine.
+    private var rewinderSource: (@Sendable (_ agent: String) async -> (any AgentRewinder)?)?
+
+    func windBack(with source: @escaping @Sendable (_ agent: String) async -> (any AgentRewinder)?) {
+        rewinderSource = source
+    }
+
+    private func rewinder(for agent: String) async -> (any AgentRewinder)? {
+        if let rewinderSource { return await rewinderSource(agent) }
+        return await agentService?.rewinder(for: agent)
+    }
+
+    /// Whether the conversation's agent can wind it back.
+    func canRevert(_ session: Session) async -> Bool {
+        guard let agent = session.agent else { return false }
+        return await rewinder(for: agent) != nil
+    }
+
+    /// Whether a message for the conversation waits its turn and does not start now.
+    private func holdsMessages(_ id: String) -> Bool {
+        inFlight.contains(id) || rewinding.contains(id)
+    }
+
+    /// Winds a conversation back to one of the person's messages: it and everything after it
+    /// are set aside, and the agent puts the files it changed since back as they were. Nothing
+    /// is dropped yet. A second revert further back replaces the first.
+    func revert(_ id: String, to messageID: String) async -> RevertOutcome {
+        guard let agent = sessions[id]?.agent else {
+            return sessions[id] == nil ? .unknownSession : .refused(Self.cannotRevert)
+        }
+        guard let rewinder = await rewinder(for: agent) else { return .refused(Self.cannotRevert) }
+        guard let session = sessions[id] else { return .unknownSession }
+        guard let agentSession = session.agentSessionID else { return .refused(Self.cannotRevert) }
+        guard !holdsMessages(id) else { return .busy }
+        guard agentQuestions[id] == nil else { return .refused(Self.revertNeedsAnswer) }
+        guard let index = session.messages.firstIndex(where: { $0.id == messageID }),
+            session.messages[index].role == .user
+        else { return .refused(Self.revertNotAPrompt) }
+        rewinding.insert(id)
+        defer { endRewind(id) }
+        do {
+            let prompts = try await rewinder.prompts(
+                in: agentSession, since: AgentPromptMatch.readFrom(session.messages, at: index))
+            guard
+                let agentMessage = AgentPromptMatch.agentID(
+                    for: index, in: session.messages, among: prompts)
+            else { return .refused(Self.revertNotHeld) }
+            let files = try await rewinder.rewind(agentSession, to: agentMessage)
+            let revert = SessionRevert(messageID: messageID, files: files, agentMessageID: agentMessage)
+            guard standRevert(id, revert) else { return .unknownSession }
+            return .reverted(revert)
+        } catch let failure as AgentRewindFailure {
+            return .refused(failure.words)
+        } catch {
+            return .refused(String(describing: error))
+        }
+    }
+
+    /// Undoes the standing revert: what it set aside is in effect again and the files are as
+    /// the agent left them. A conversation with none standing is already there.
+    func restoreRevert(_ id: String) async -> RevertOutcome {
+        guard let session = sessions[id] else { return .unknownSession }
+        guard session.revert != nil else { return .restored }
+        guard let agent = session.agent, let agentSession = session.agentSessionID,
+            let rewinder = await rewinder(for: agent)
+        else { return .refused(Self.cannotRevert) }
+        guard !holdsMessages(id) else { return .busy }
+        rewinding.insert(id)
+        defer { endRewind(id) }
+        do {
+            try await rewinder.restore(agentSession)
+            standRevert(id, nil)
+            return .restored
+        } catch let failure as AgentRewindFailure {
+            return .refused(failure.words)
+        } catch {
+            return .refused(String(describing: error))
+        }
+    }
+
+    /// Records what the agent just did to the conversation and tells every client. The agent
+    /// stamped its copy in doing it, which is this bridge's own doing and nobody else's.
+    @discardableResult
+    private func standRevert(_ id: String, _ revert: SessionRevert?) -> Bool {
+        guard let session = sessions[id],
+            revert.map({ standing in session.messages.contains { $0.id == standing.messageID } }) ?? true
+        else { return false }
+        sessions[id]?.revert = revert
+        sessions[id]?.agentSyncedAt = Date()
+        persist()
+        broadcaster(for: id).send(.revert(revert))
+        return true
+    }
+
+    private func endRewind(_ id: String) {
+        rewinding.remove(id)
+        drainQueueIfIdle(id)
+    }
+
+    /// Makes the standing revert final here, as the agent makes it final in its own store the
+    /// moment it is prompted again: what was set aside leaves the transcript, and every client
+    /// is told from which message on.
+    private func commitRevert(_ id: String) {
+        guard var session = sessions[id], let revert = session.revert else { return }
+        session.revert = nil
+        if let boundary = session.messages.firstIndex(where: { $0.id == revert.messageID }) {
+            session.messages.removeSubrange(boundary...)
+        }
+        let rechaptered = ChapterBook.cut(&session)
+        sessions[id] = session
+        persist()
+        broadcaster(for: id).send(.revertCommitted(messageID: revert.messageID))
+        if rechaptered { publishChapters(id) }
+    }
+
+    /// Brings a revert standing here in line with the agent's own word on it, for a
+    /// conversation somebody went on with in the agent's own terminal: a message sent there
+    /// made the revert final, and an undo there brought everything back. Either way the agent
+    /// no longer holds it, and whether it still holds the message says which it was.
+    func followAgentRevert(_ id: String) async {
+        guard let session = sessions[id], let revert = session.revert, let agent = session.agent,
+            let agentSession = session.agentSessionID, let agentMessage = revert.agentMessageID,
+            let index = session.messages.firstIndex(where: { $0.id == revert.messageID }),
+            !holdsMessages(id), let rewinder = await rewinder(for: agent)
+        else { return }
+        let undone: Bool
+        do {
+            guard try await rewinder.standing(in: agentSession) == nil else { return }
+            undone = try await rewinder.prompts(
+                in: agentSession, since: AgentPromptMatch.readFrom(session.messages, at: index)
+            ).contains { $0.id == agentMessage }
+        } catch {
+            return
+        }
+        guard sessions[id]?.revert == revert, !holdsMessages(id) else { return }
+        if undone {
+            sessions[id]?.revert = nil
+            persist()
+            broadcaster(for: id).send(.revert(nil))
+        } else {
+            commitRevert(id)
+        }
+    }
+
     /// The agent's own copies a conversation stands for, so deleting it here can delete them
     /// there too and they do not come back as conversations found in the agent's list.
     func agentCopies(of id: String) -> [String] {
@@ -678,6 +845,7 @@ actor SessionStore {
         dropProcess(id)
         dropAgentConnection(id)
         session.agentSessionID = nil
+        session.revert = nil
         session.messages = []
         session.claudeSessionID = nil
         session.priorClaudeSessionIDs = nil
@@ -757,7 +925,7 @@ actor SessionStore {
         }
         chooseMode(id, request)
         if pausedQueues.remove(id) != nil { publishQueue(id) }
-        guard inFlight.contains(id) else {
+        guard holdsMessages(id) else {
             let upload = storeAttachments(for: request, sessionID: id)
             return accept(
                 id, display: request.text, runnerPrompt: upload.prompt, files: upload.files,
@@ -813,6 +981,7 @@ actor SessionStore {
     /// echo by user-message count, so the message exists the moment its turn is accepted or, for
     /// a queued one, the moment it starts.
     private func recordUserMessage(_ id: String, display: String, files: [FileRef]) -> Bool {
+        commitRevert(id)
         guard var session = sessions[id] else { return false }
         let userMessage = Message(
             id: UUID().uuidString, role: .user,
@@ -2801,7 +2970,7 @@ actor SessionStore {
 
     /// Starts the head of the queue when nothing is running and nothing holds the queue back.
     private func drainQueueIfIdle(_ id: String) {
-        guard !inFlight.contains(id), !pausedQueues.contains(id), sessions[id] != nil,
+        guard !holdsMessages(id), !pausedQueues.contains(id), sessions[id] != nil,
             let head = popQueueHead(id)
         else { return }
         startQueued(id, head)
@@ -2834,7 +3003,7 @@ actor SessionStore {
             id: itemID, text: request.text, kind: kind, model: request.model,
             effort: request.effort, stored: keepAttachments(attachments, sessionID: id))
         let wasPaused = pausedQueues.remove(id) != nil
-        if !inFlight.contains(id), (sharedQueues[id] ?? []).isEmpty {
+        if !holdsMessages(id), (sharedQueues[id] ?? []).isEmpty {
             if wasPaused { publishQueue(id) }
             startQueued(id, held)
             return .accepted(started: true, snapshot: queueSnapshot(id))

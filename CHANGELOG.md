@@ -4,6 +4,10 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.49.0 — 2026-12-04
+
+- An opencode chat can be wound back. Pick one of your own messages and the bridge sets it and everything after it aside and has opencode put the files it changed since back as they were, the way opencode's own undo does. Nothing is lost yet: Restore brings the messages and the files back, and your next message makes it final, at which point opencode forgets what was set aside. A second undo further back replaces the first, a message sent while opencode is still putting files back waits and then starts, and an undo you make final or take back in opencode's own terminal is followed here. It shows in the Tailscode builds that follow this release, on chats with an agent that keeps snapshots (opencode today); a chat with Claude Code or Oh My Pi says nothing of it.
+
 ## 1.48.0 — 2026-12-04
 
 - A machine that ran omp-bridge keeps what omp-bridge knew. Add Oh My Pi here and every chat is listed as you left it: under the name it had (the transcripts hold none), with its pin, bookmark, archive and read mark, and the chats you deleted stay gone, which Oh My Pi itself never forgets. What is taken over is kept by this bridge, so removing omp-bridge later changes nothing. A mark made here since wins over an older one from there, and omp-bridge can keep running beside this bridge for a device that still talks to it. `GET /agents/:id/former-ids` answers which conversation each of omp-bridge's own chat ids was.

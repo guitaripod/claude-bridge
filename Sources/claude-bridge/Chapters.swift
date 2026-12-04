@@ -136,6 +136,20 @@ enum ChapterBook {
         return chapters.count - 2
     }
 
+    /// The end of the conversation was cut off: a chapter that began in what is gone goes with
+    /// it, and the one the conversation now ends in is open again, so it has not come to
+    /// anything yet. Answers whether the chapters changed.
+    static func cut(_ session: inout Session) -> Bool {
+        guard let chapters = session.chapters else { return false }
+        let remaining = prompts(in: session.messages).count
+        if let titled = session.titledAtTurn, titled > remaining { session.titledAtTurn = remaining }
+        var kept = chapters.filter { $0.turn <= remaining }
+        if kept.count < chapters.count, let last = kept.indices.last { kept[last].gist = nil }
+        guard kept != chapters else { return false }
+        session.chapters = kept.isEmpty ? nil : kept
+        return true
+    }
+
     /// A fork carries the chapters it was cut from, and its own name names the chapter it goes on.
     static func forked(_ chapters: [Chapter]?, title: String) -> [Chapter]? {
         guard var chapters, let last = chapters.indices.last else { return chapters }

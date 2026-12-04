@@ -130,6 +130,7 @@ actor AgentService {
     /// The version each command on PATH reported, by its path, with the file's date it was read
     /// at, so a command is asked again only after it changed.
     private var foundVersions: [String: (modified: Date?, version: String?)] = [:]
+    private var rewindProofs: [String: RewindProof] = [:]
     /// Agents whose next proof signs in with a named method before asking for a session: a key
     /// somebody has just pasted is meant to be used, whatever the agent was signed in with before.
     private var signInOnProof: [String: String] = [:]
@@ -299,6 +300,37 @@ actor AgentService {
     /// is given leave, since nobody chose that.
     func passesOnPermissions(_ id: String) -> Bool {
         AgentRecipes.recipe(id)?.passesOnPermissions ?? false
+    }
+
+    /// What winds this agent's conversations back: nil for an agent that cannot, and for a copy
+    /// of one that can which turned out not to answer. A copy is asked once and remembered
+    /// until the file behind it changes.
+    func rewinder(for id: String) async -> (any AgentRewinder)? {
+        guard let style = AgentRecipes.recipe(id)?.rewinds, ledger.custom[id] == nil,
+            let base = invocation(id)
+        else { return nil }
+        let rewinder: any AgentRewinder
+        switch style {
+        case .opencodeAPI:
+            rewinder = OpencodeRewinder(
+                executable: base.executable, prefix: base.prefix,
+                environment: environment(for: id, extra: base.environment))
+        }
+        let modified = (try? FileManager.default.attributesOfItem(
+            atPath: (base.executable as NSString).resolvingSymlinksInPath))?[.modificationDate] as? Date
+        if let proof = rewindProofs[id], proof.executable == base.executable, proof.modified == modified {
+            return proof.answers ? rewinder : nil
+        }
+        let answers = await rewinder.isAvailable()
+        rewindProofs[id] = RewindProof(executable: base.executable, modified: modified, answers: answers)
+        return answers ? rewinder : nil
+    }
+
+    /// Whether one copy of an agent answered when asked if it can wind conversations back.
+    private struct RewindProof {
+        var executable: String
+        var modified: Date?
+        var answers: Bool
     }
 
     func displayName(_ id: String) -> String {
