@@ -256,6 +256,8 @@ struct AgentPlatform: Sendable {
 /// The agents this bridge knows by heart. Claude Code is not among them: it is native here, and
 /// the ACP adapter for it would be a second, worse road to the same CLI.
 enum AgentRecipes {
+    static let ohMyPi = "omp"
+
     static let all: [AgentRecipe] = [
         AgentRecipe(
             id: "hermes", name: "Hermes",
@@ -319,6 +321,9 @@ enum AgentRecipes {
         AgentRecipe(
             id: "github-copilot-cli", name: "GitHub Copilot", commands: ["copilot"], args: ["--acp"]),
         AgentRecipe(id: "opencode", name: "OpenCode", commands: ["opencode"], args: ["acp"]),
+        AgentRecipe(
+            id: ohMyPi, name: "Oh My Pi", commands: ["omp"], args: ["acp"],
+            website: "https://github.com/can1357/oh-my-pi"),
         AgentRecipe(id: "cursor", name: "Cursor", commands: ["cursor-agent"], args: ["acp"]),
         AgentRecipe(id: "kiro", name: "Kiro CLI", commands: ["kiro-cli"], args: ["acp"]),
         AgentRecipe(id: "auggie", name: "Auggie CLI", commands: ["auggie"], args: ["--acp"]),
@@ -346,6 +351,9 @@ struct AgentLedger: Codable, Sendable, Equatable {
         /// The thinking levels each model takes, for an agent whose models do not all take the
         /// same ones. Absent for an agent that offers one list for every model.
         var modelEfforts: [String: [String]]?
+        /// Whether the agent branches a session of its own (`session/fork`), as it said when
+        /// greeted. Absent in a proof taken before the bridge asked.
+        var forksSessions: Bool?
     }
 
     struct Installed: Codable, Sendable, Equatable {
@@ -484,6 +492,10 @@ enum CommandLocator {
 }
 
 enum AgentChecksum {
+    static func sha256(of data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
     static func sha256(of url: URL) -> String? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }

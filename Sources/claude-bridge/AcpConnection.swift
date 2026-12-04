@@ -17,6 +17,12 @@ struct AcpAgentFacts: Sendable, Equatable {
     var version: String?
     var loadSession = false
     var resumeSession = false
+    /// The agent lists the conversations it holds itself (`session/list`), so this bridge can
+    /// show the ones it never started.
+    var listsSessions = false
+    var forksSessions = false
+    var deletesSessions = false
+    var closesSessions = false
     var images = false
     var authMethods: [AuthMethod] = []
     /// The name an agent files its own extensions under, when one of them is text added to the
@@ -62,6 +68,25 @@ struct AcpSessionFacts: Sendable, Equatable {
         if rank > highest.0 { return highest.1 }
         if rank < lowest.0 { return lowest.1 }
         return nil
+    }
+}
+
+extension AgentSessionPage {
+    /// A page as an agent answers `session/list`.
+    static func read(_ data: Data) -> AgentSessionPage {
+        let object =
+            (try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed))
+            as? [String: Any] ?? [:]
+        let rows = (object["sessions"] as? [[String: Any]] ?? []).compactMap { row -> AgentSessionRow? in
+            guard let id = row["sessionId"] as? String, !id.isEmpty else { return nil }
+            let title = (row["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return AgentSessionRow(
+                id: id, directory: row["cwd"] as? String,
+                title: title?.isEmpty == false ? title : nil,
+                updatedAt: (row["updatedAt"] as? String).flatMap(BridgeTimestamps.date))
+        }
+        let cursor = object["nextCursor"] as? String
+        return AgentSessionPage(rows: rows, nextCursor: cursor?.isEmpty == false ? cursor : nil)
     }
 }
 
@@ -127,9 +152,12 @@ actor AcpConnection {
     private let errorTail = ErrorTail()
     private var nextID = 0
     private var pending: [Int: CheckedContinuation<Data, Error>] = [:]
-    /// A session whose history the agent is replaying in answer to `session/load`; its updates are
-    /// the transcript this bridge already holds, so they are dropped rather than re-told.
+    /// A session whose history the agent is replaying in answer to `session/load`. Its updates
+    /// never reach the owner as a turn's: they are dropped when the bridge already holds the
+    /// transcript, and kept in ``replayed`` when the bridge asked for the history itself.
     private var replaying: String?
+    private var keepsReplay = false
+    private var replayed: [Data] = []
     private let onUpdate: @Sendable (AcpConnection, Data) async -> Void
     private let onExit: @Sendable (AcpConnection) async -> Void
 
@@ -152,7 +180,7 @@ actor AcpConnection {
         signal(SIGPIPE, SIG_IGN)
         process.executableURL = URL(fileURLWithPath: launch.executable)
         process.arguments = launch.arguments
-        process.currentDirectoryURL = URL(fileURLWithPath: launch.directory)
+        process.currentDirectoryURL = URL(fileURLWithPath: Self.startDirectory(launch.directory))
         var environment = ProcessInfo.processInfo.environment
         for (key, value) in launch.environment { environment[key] = value }
         process.environment = environment
@@ -185,6 +213,17 @@ actor AcpConnection {
             }
             await self?.finished()
         }
+    }
+
+    /// Where the agent's process starts. A conversation outlives its project's directory, and a
+    /// process cannot start in one that is gone, so such an agent starts at home; the session it
+    /// is then asked for still names the conversation's own directory.
+    static func startDirectory(_ wanted: String) -> String {
+        var isDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: wanted, isDirectory: &isDirectory), isDirectory.boolValue {
+            return wanted
+        }
+        return NSHomeDirectory()
     }
 
     /// The handshake. Asks for no file system and no terminal of the client's: the agent works with
@@ -264,6 +303,64 @@ actor AcpConnection {
         }
         sessionID = id
         return Self.sessionFacts(data, id: id) ?? AcpSessionFacts(sessionID: id)
+    }
+
+    /// One page of the conversations the agent holds, newest first, and the cursor of the next
+    /// page when there is one.
+    func listSessions(cursor: String? = nil) async throws -> AgentSessionPage {
+        var params: [String: Any] = [:]
+        if let cursor { params["cursor"] = cursor }
+        let data = try await request("session/list", params, timeout: Self.sessionTimeout)
+        return AgentSessionPage.read(data)
+    }
+
+    /// A conversation's whole history, as the updates the agent replays for `session/load`, with
+    /// the session left open on this connection. Nothing replayed reaches the owner.
+    func history(
+        sessionID id: String, directory: String, signingInWith method: String? = nil
+    ) async throws -> (facts: AcpSessionFacts, updates: [Data]) {
+        guard facts.loadSession else {
+            throw AcpFailure.rpc(code: -32601, message: "The agent cannot replay a session.", detail: nil)
+        }
+        let params: [String: Any] = ["sessionId": id, "cwd": directory, "mcpServers": [Any]()]
+        replaying = id
+        keepsReplay = true
+        replayed = []
+        defer {
+            replaying = nil
+            keepsReplay = false
+            replayed = []
+        }
+        let data = try await signedIn(with: method) {
+            try await self.request("session/load", params, timeout: Self.sessionTimeout)
+        }
+        sessionID = id
+        return (Self.sessionFacts(data, id: id) ?? AcpSessionFacts(sessionID: id), replayed)
+    }
+
+    /// Branches a conversation the agent holds and answers the branch, open on this connection.
+    func fork(sessionID id: String, directory: String) async throws -> AcpSessionFacts {
+        let data = try await request(
+            "session/fork", ["sessionId": id, "cwd": directory, "mcpServers": [Any]()],
+            timeout: Self.sessionTimeout)
+        guard let session = Self.sessionFacts(data, id: nil) else {
+            throw AcpFailure.rpc(code: -32603, message: "The agent branched no session.", detail: nil)
+        }
+        sessionID = session.sessionID
+        return session
+    }
+
+    /// Lets go of a session this connection opened only to read, so the agent holds nothing for
+    /// it. Not waited on: an agent that never answers costs the reader nothing.
+    func closeSession(_ id: String) {
+        nextID += 1
+        try? write(["jsonrpc": "2.0", "id": nextID, "method": "session/close", "params": ["sessionId": id]])
+        if sessionID == id { sessionID = nil }
+    }
+
+    /// Deletes a conversation from the agent's own store.
+    func delete(sessionID id: String) async throws {
+        _ = try await request("session/delete", ["sessionId": id], timeout: Self.settingTimeout)
     }
 
     /// Runs a request, and when the agent answers that it must be signed in first, signs in with
@@ -426,8 +523,11 @@ actor AcpConnection {
         }
         if method == "session/update" {
             guard let params = object["params"] as? [String: Any] else { return }
-            if let replaying, params["sessionId"] as? String == replaying { return }
             guard let body = try? JSONSerialization.data(withJSONObject: params) else { return }
+            if let replaying, params["sessionId"] as? String == replaying {
+                if keepsReplay { replayed.append(body) }
+                return
+            }
             await onUpdate(self, body)
             return
         }
@@ -523,6 +623,10 @@ actor AcpConnection {
         facts.loadSession = capabilities["loadSession"] as? Bool ?? false
         let session = capabilities["sessionCapabilities"] as? [String: Any] ?? [:]
         facts.resumeSession = session["resume"] != nil
+        facts.listsSessions = session["list"] != nil
+        facts.forksSessions = session["fork"] != nil
+        facts.deletesSessions = session["delete"] != nil
+        facts.closesSessions = session["close"] != nil
         let prompt = capabilities["promptCapabilities"] as? [String: Any] ?? [:]
         facts.images = prompt["image"] as? Bool ?? false
         let extensions = capabilities["_meta"] as? [String: Any] ?? [:]

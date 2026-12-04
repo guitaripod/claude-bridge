@@ -192,6 +192,9 @@ actor SessionStore {
     /// The model and level each agent connection was last set to, so a turn changes them only
     /// when the person did.
     private var agentChoices: [String: (model: String?, effort: String?)] = [:]
+    /// When each agent conversation's last turn here ended, for the short while its agent is
+    /// still writing that turn down.
+    private var agentTurnClosedAt: [String: Date] = [:]
     /// Told when a turn ends, with the session and how it ended: the scheduler's ear.
     private var turnEndObserver: (@Sendable (String, TurnEndNote) async -> Void)?
     /// The brief an expert's conversation starts every process with, asked of the expert store.
@@ -291,7 +294,7 @@ actor SessionStore {
     func list(
         activeClaudeIDs: Set<String> = [], transcriptDates: [String: Date] = [:],
         agents: [String: AgentActivity] = [:], settings: [String: TranscriptSettings] = [:],
-        lastWords: [String: String] = [:]
+        lastWords: [String: String] = [:], agentDates: [String: Date] = [:]
     ) -> [SessionSummary] {
         order.compactMap { id -> SessionSummary? in
             guard let session = sessions[id] else { return nil }
@@ -317,6 +320,11 @@ actor SessionStore {
             if let fresh = transcriptDates[claudeID], fresh > summary.updatedAt {
                 summary.updatedAt = fresh
             }
+            if let agentID = session.agentSessionID, let moved = agentDates[agentID],
+                agentCopyMoved(session, to: moved)
+            {
+                summary.updatedAt = moved
+            }
             if let interruption = session.interruption, !interruption.isResumed {
                 summary.interrupted = true
             }
@@ -339,6 +347,94 @@ actor SessionStore {
 
     /// The conversations with ACP agents, whose only transcript is this store.
     func agentConversations() -> [Session] { sessions.values.filter { $0.agent != nil } }
+
+    // MARK: - An agent's own copy
+
+    /// How far the agent's date may sit past the bridge's before its copy counts as moved. A
+    /// conversation from before the bridge kept the date is given a minute: its agent stamped
+    /// its own bookkeeping after the last turn here, and that is not somebody else writing.
+    private static let agentCopySlack: TimeInterval = 1
+    private static let agentCopyGrandfatherSlack: TimeInterval = 60
+    /// How long after a turn here the agent's bookkeeping (a title, a summary) is still taken
+    /// for the end of that turn.
+    private static let agentSettleWindow: TimeInterval = 15
+
+    /// Whether the agent's copy of a conversation was written by somebody else since this bridge
+    /// last read it: continued in the agent's own terminal, or by an app that reaches the agent
+    /// directly. Never while a turn runs here, since that turn is what is moving it.
+    func agentCopyMoved(_ session: Session, to date: Date) -> Bool {
+        guard session.agent != nil, !inFlight.contains(session.id) else { return false }
+        guard let synced = session.agentSyncedAt else {
+            return date.timeIntervalSince(session.updatedAt) > Self.agentCopyGrandfatherSlack
+        }
+        return date.timeIntervalSince(synced) > Self.agentCopySlack
+    }
+
+    func agentCopyMoved(_ id: String, to date: Date) -> Bool {
+        sessions[id].map { agentCopyMoved($0, to: date) } ?? false
+    }
+
+    /// Takes the dates the agents list for their conversations. A date stamped just after a turn
+    /// here ended is that turn settling in the agent's own store, and is recorded as read.
+    func noteAgentDates(_ dates: [String: Date], now: Date = Date()) {
+        guard !agentTurnClosedAt.isEmpty else { return }
+        var absorbed = false
+        for (id, closed) in agentTurnClosedAt {
+            guard now.timeIntervalSince(closed) <= Self.agentSettleWindow else {
+                agentTurnClosedAt[id] = nil
+                continue
+            }
+            guard let agentID = sessions[id]?.agentSessionID, let date = dates[agentID],
+                date > (sessions[id]?.agentSyncedAt ?? .distantPast),
+                date.timeIntervalSince(closed) <= Self.agentSettleWindow
+            else { continue }
+            sessions[id]?.agentSyncedAt = date
+            absorbed = true
+        }
+        if absorbed { persist() }
+    }
+
+    /// Brings a conversation up to its agent's copy: what was said elsewhere is added after what
+    /// this bridge holds, and nothing it holds is rewritten. Answers whether anything was new.
+    @discardableResult
+    func mergeAgentHistory(_ id: String, _ history: AgentConversations.History) -> Bool {
+        guard var session = sessions[id], session.agent != nil, !inFlight.contains(id) else {
+            return false
+        }
+        let date = history.row.updatedAt
+        session.agentSyncedAt = max(date, session.agentSyncedAt ?? .distantPast)
+        guard let merged = AgentHistoryMerge.merged(held: session.messages, read: history.messages)
+        else {
+            sessions[id] = session
+            persist()
+            return false
+        }
+        let known = Dictionary(session.messages.map { ($0.id, $0) }) { first, _ in first }
+        session.messages = merged
+        session.updatedAt = max(session.updatedAt, date)
+        if session.customTitle != true, let title = history.title ?? history.row.title,
+            session.title != title
+        {
+            session.title = title
+            session.agentTitled = true
+        }
+        sessions[id] = session
+        persist()
+        let broadcaster = broadcaster(for: id)
+        for message in merged where known[message.id] != message {
+            broadcaster.send(.messageUpserted(message))
+        }
+        return true
+    }
+
+    /// The agent's own copies a conversation stands for, so deleting it here can delete them
+    /// there too and they do not come back as conversations found in the agent's list.
+    func agentCopies(of id: String) -> [String] {
+        guard let session = sessions[id], session.agent != nil else { return [] }
+        var copies = [session.agentSessionID].compactMap { $0 }
+        if session.imported == true, !copies.contains(session.id) { copies.append(session.id) }
+        return copies
+    }
 
     /// The conversations bookmarked on this machine.
     func saved() -> Set<String> { marks.savedIDs }
@@ -386,6 +482,7 @@ actor SessionStore {
         for session in sessions.values {
             if let claudeID = session.claudeSessionID { claimed.insert(claudeID) }
             if let priors = session.priorClaudeSessionIDs { claimed.formUnion(priors) }
+            if let agentID = session.agentSessionID { claimed.insert(agentID) }
         }
         return (claimed, hiddenTranscripts)
     }
@@ -429,7 +526,7 @@ actor SessionStore {
     func fork(_ id: String) -> Session? {
         guard let source = sessions[id] else { return nil }
         let now = Date()
-        let session = Session(
+        var session = Session(
             id: UUID().uuidString,
             title: "Fork of \(source.title)",
             directory: source.directory,
@@ -442,6 +539,9 @@ actor SessionStore {
             pendingFork: source.claudeSessionID != nil ? true : nil,
             chapters: ChapterBook.forked(source.chapters, title: "Fork of \(source.title)"),
             chaptersRevision: source.chaptersRevision)
+        session.agent = source.agent
+        session.agentName = source.agentName
+        session.agentForkOf = source.agent == nil ? nil : source.agentSessionID
         sessions[session.id] = session
         order.insert(session.id, at: 0)
         persistNow()
@@ -1419,7 +1519,7 @@ actor SessionStore {
         "image/webp": "webp", "application/pdf": "pdf", "text/plain": "txt",
     ]
 
-    private static func safeFileComponent(_ raw: String) -> String {
+    static func safeFileComponent(_ raw: String) -> String {
         String(
             raw.map {
                 $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == "." ? $0 : "_"
@@ -1785,12 +1885,18 @@ actor SessionStore {
         if let prior = sessions[id]?.agentSessionID {
             do {
                 return try await connection.reopen(
-                    sessionID: prior, directory: directory, signingInWith: method)
+                    sessionID: await agentSessionToResume(id, prior), directory: directory,
+                    signingInWith: method)
             } catch let failure as AcpFailure where failure.isAuthRequired {
                 throw failure
             } catch {
                 needsBrief.insert(id)
             }
+        } else if let source = sessions[id]?.agentForkOf {
+            if let branch = await branchAgentSession(id, of: source, on: connection, directory: directory) {
+                return branch
+            }
+            needsBrief.insert(id)
         }
         let note = sessions[id].flatMap {
             ClientNote.forAgent(enabled: runner.appendsClientNote, mediaByPath: Self.showsMediaByPath($0))
@@ -1802,9 +1908,37 @@ actor SessionStore {
         return facts
     }
 
+    /// Branches the agent's own session for a fork made here, so the fork carries on with
+    /// everything the agent remembers of the original. Nil when the agent cannot branch, which
+    /// leaves the fork to begin a session of its own with a brief.
+    private func branchAgentSession(
+        _ id: String, of source: String, on connection: AcpConnection, directory: String
+    ) async -> AcpSessionFacts? {
+        guard await connection.facts.forksSessions,
+            let branch = try? await connection.fork(
+                sessionID: await agentSessionToResume(id, source), directory: directory)
+        else { return nil }
+        sessions[id]?.agentSessionID = branch.sessionID
+        sessions[id]?.agentForkOf = nil
+        persist()
+        return branch
+    }
+
     /// Conversations whose agent could not pick its session back up, owed a brief on their next
     /// turn.
     private var needsBrief: Set<String> = []
+
+    /// Answers the agent's own id for the session one of its conversations goes on in.
+    private var agentSessionResolver: (@Sendable (_ id: String, _ agent: String) async -> String)?
+
+    func resolveAgentSessions(with resolver: @escaping @Sendable (_ id: String, _ agent: String) async -> String) {
+        agentSessionResolver = resolver
+    }
+
+    private func agentSessionToResume(_ id: String, _ agentSession: String) async -> String {
+        guard let agent = sessions[id]?.agent, let agentSessionResolver else { return agentSession }
+        return await agentSessionResolver(agentSession, agent)
+    }
 
     /// What the agent is handed for a turn: the prompt, preceded — once, when the agent lost the
     /// conversation — by a plain account of it from the bridge's own transcript.
@@ -1876,6 +2010,9 @@ actor SessionStore {
         }
         fold(id, translator.result(stopReason: stopReason, failure: failure))
         if openTurns[id]?.startedAt == started { closeTurn(id, fallback: nil) }
+        let now = Date()
+        sessions[id]?.agentSyncedAt = now
+        agentTurnClosedAt[id] = now
     }
 
     private func endAgentTurnIfStillStopping(

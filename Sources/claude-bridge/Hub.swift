@@ -119,6 +119,8 @@ actor ObserverLoop {
     private let index: TranscriptIndex
     private let store: SessionStore
     private let hub: Hub
+    /// The agents' own conversations, attached once the agents are known.
+    private var conversations: AgentConversations?
 
     private var lastSummaries: [String: SessionSummary] = [:]
     private var lastSizes: [String: Int] = [:]
@@ -146,6 +148,8 @@ actor ObserverLoop {
         self.store = store
         self.hub = hub
     }
+
+    func attach(conversations: AgentConversations) { self.conversations = conversations }
 
     func run() async {
         while !Task.isCancelled {
@@ -188,13 +192,18 @@ actor ObserverLoop {
         let agents = lastActivity
         let settings = await index.transcriptSettings()
         let words = await index.transcriptLastWords()
+        let agentDates = await conversations?.dates() ?? [:]
+        await store.noteAgentDates(agentDates)
         let stored = await store.list(
             activeClaudeIDs: active, transcriptDates: dates, agents: agents, settings: settings,
-            lastWords: words)
+            lastWords: words, agentDates: agentDates)
         let (claimed, hidden) = await store.excludedTranscriptIDs()
         let discovered = await index.list(excluding: claimed, hidden: hidden)
+        let found = await conversations?.summaries(excluding: claimed, hidden: hidden) ?? []
         var byID: [String: SessionSummary] = [:]
-        for summary in await store.stampingMarks(stored + discovered) { byID[summary.id] = summary }
+        for summary in await store.stampingMarks(stored + discovered + found) {
+            byID[summary.id] = summary
+        }
         return byID
     }
 

@@ -153,6 +153,9 @@ actor AgentService {
 
     private var ledgerURL: URL { directory.appendingPathComponent("state.json") }
     private var probeDirectory: URL { directory.appendingPathComponent("probe") }
+    /// Where a proof opens its session. A conversation an agent lists from here is the proof's
+    /// own, never somebody's chat.
+    nonisolated var probePath: String { directory.appendingPathComponent("probe").path }
 
     // MARK: - Reading
 
@@ -217,6 +220,28 @@ actor AgentService {
 
     func isReady(_ id: String) -> Bool {
         ledger.added.contains(id) && ledger.probes[id]?.state == "ready"
+    }
+
+    /// The agents added to this machine and proved ready, whose own conversations the bridge
+    /// may list.
+    func hostedAgents() -> [HostedAgent] {
+        ledger.added.compactMap { id in
+            guard let probe = ledger.probes[id], probe.state == "ready" else { return nil }
+            return HostedAgent(id: id, name: displayName(id), version: probe.version)
+        }
+    }
+
+    /// Whether the agent branches a session of its own, as far as its last proof heard.
+    func forksSessions(_ id: String) -> Bool { ledger.probes[id]?.forksSessions == true }
+
+    /// Where the agent's own conversations are read from.
+    nonisolated func library(for agent: HostedAgent, workdir: String, attachments: URL) -> any AgentLibrary {
+        if agent.id == AgentRecipes.ohMyPi {
+            return OmpLibrary(
+                root: OmpLibrary.sessionsDirectory(
+                    home: home, environment: ProcessInfo.processInfo.environment))
+        }
+        return AcpLibrary(agent: agent, agents: self, workdir: workdir, attachments: attachments)
     }
 
     func displayName(_ id: String) -> String {
@@ -489,6 +514,7 @@ actor AgentService {
             facts = try await connection.initialize()
             probe.version = facts.version
             probe.authMethods = facts.authMethods
+            probe.forksSessions = facts.forksSessions
             if let chosen { try await connection.authenticate(method: chosen) }
             let session = try await connection.newSession(
                 directory: probeDirectory.path, signingInWith: unattendedSignIn(id))
@@ -497,6 +523,7 @@ actor AgentService {
             probe.currentModel = session.currentModel
             probe.efforts = session.efforts
             probe.modelEfforts = session.modelEfforts.isEmpty ? nil : session.modelEfforts
+            if facts.deletesSessions { try? await connection.delete(sessionID: session.sessionID) }
         } catch let failure as AcpFailure {
             probe.authMethods = facts.authMethods
             var text = failure.description
@@ -570,7 +597,8 @@ actor AgentService {
                 Task { await self.prove(id) }
                 continue
             }
-            if now.timeIntervalSince(probe.checkedAt) > Self.reproveAfter {
+            let asksMore = probe.state == "ready" && probe.forksSessions == nil
+            if asksMore || now.timeIntervalSince(probe.checkedAt) > Self.reproveAfter {
                 Task { await self.prove(id) }
             }
         }

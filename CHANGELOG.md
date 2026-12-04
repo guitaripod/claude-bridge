@@ -4,6 +4,14 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.45.0 — 2026-12-04
+
+- The bridge can show the chats your other agents already hold. Every conversation you had with opencode or Oh My Pi, in a terminal or in another app, can now appear in the bridge's own list beside your Claude Code chats, under the id its agent gave it, and be opened, continued, forked and deleted from there; a turn you take in the terminal shows up in the app and the other way round, because both carry on the agent's one session. This is the groundwork for Tailscode needing one server on a machine instead of one per agent. Nothing changes for the Tailscode you have today: the bridge shows these chats only to an app that asks for them, and the builds that ask follow this release.
+- Oh My Pi can be added as an agent. When `omp` is installed on the machine it is listed under Agents like Hermes or Antigravity, and a chat with it runs through the bridge.
+- Reading an Oh My Pi chat never changes it. Its history is read from the transcript Oh My Pi writes, so a chat keeps its real times, models and costs, shows everything said before a compaction, and is dated by when somebody last spoke in it and not by when a program last opened it.
+- A chat whose folder has since been deleted can still be continued. Its agent now starts in your home folder instead of failing to start.
+- The session an agent is tested with when you add it is deleted again where the agent can, so those tests stop piling up as empty chats in the agent's own list.
+
 ## 1.44.0 — 2026-12-04
 
 - A chat you read on one device is read on all of them, opencode chats included. opencode keeps no record of what you have read, so an opencode chat read on your phone showed as unread on your Mac the next time it opened. The bridge on the same machine now keeps that record for its opencode chats too, and every Tailscode asks it. It shows in the Tailscode builds that follow this release; older apps never ask.

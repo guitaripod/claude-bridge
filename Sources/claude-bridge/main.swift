@@ -203,6 +203,13 @@ let stateDirectory = storeURL.deletingLastPathComponent()
 let agentService = AgentService(home: home, stateDirectory: stateDirectory)
 await agentService.observe { Task { await hub.publish(.machine(topic: "agents")) } }
 await store.attach(agents: agentService)
+let agentConversations = AgentConversations(
+    agents: agentService, workdir: workdir, stateDirectory: stateDirectory)
+await store.resolveAgentSessions { [agentConversations] id, agent in
+    await agentConversations.sessionToResume(id, agent: agent)
+}
+await observer.attach(conversations: agentConversations)
+Task { await agentConversations.run() }
 let scheduler = Scheduler(
     url: stateDirectory.appendingPathComponent("schedules.json"), store: store)
 await scheduler.start()
@@ -237,6 +244,7 @@ registerRoutes(
     router, store: store, index: index, watcher: watcher, updater: updater, auth: auth,
     permissions: permissions, hub: hub, observer: observer, defaults: machineDefaults, hasAuth: !password.isEmpty || tailnetGate != nil,
     projectsDir: projectsDir, tickets: fileTickets, edits: editLedger,
+    conversations: agentConversations,
     waitMax: Double(env("BRIDGE_WAIT_MAX", "10800")) ?? 10800)
 let workLedger = WorkLedger(
     root: URL(fileURLWithPath: projectsDir),

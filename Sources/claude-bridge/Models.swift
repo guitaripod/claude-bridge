@@ -145,6 +145,9 @@ struct Message: Codable, Sendable, Equatable {
     /// running has ended. The sentence still rides in the message's text for a client that knows
     /// no better; one that does draws a note between the turns instead of a prompt.
     var notice: Notice?
+    /// Why the answer ended in a failure, in the agent's own words, when it recorded one on the
+    /// answer itself: a conversation read from an agent's transcript keeps the failed turn.
+    var error: String?
 }
 
 /// The harness's own line in a conversation, said in a shape a client can draw without reading
@@ -255,6 +258,15 @@ struct Session: Codable, Sendable, Equatable {
     var agentName: String? = nil
     /// The agent's own id for the conversation, so a later process can pick it back up.
     var agentSessionID: String? = nil
+    /// The conversation was found in its agent's own list rather than begun through this bridge.
+    /// It keeps the agent's id as its own, and a client that also reaches the agent directly is
+    /// not shown it a second time (`X-Client-Features: agent-sessions` asks for it).
+    var imported: Bool? = nil
+    /// The date of the agent's copy this bridge's transcript was last read from or written
+    /// beside. An agent's copy dated later was continued somewhere else and is read again.
+    var agentSyncedAt: Date? = nil
+    /// The agent session this conversation branches from, until its first turn branches it.
+    var agentForkOf: String? = nil
     /// The schedule this conversation runs for, when a schedule made it.
     var scheduleID: String? = nil
     /// The expert this conversation is a task of. Its processes start with the expert's brief.
@@ -267,7 +279,7 @@ struct Session: Codable, Sendable, Equatable {
         SessionSummary(
             id: id, title: title, directory: directory, model: model, effort: effort,
             createdAt: createdAt, updatedAt: updatedAt, agent: agent, agentName: agentName,
-            scheduled: scheduleID == nil ? nil : true, expert: expertID)
+            scheduled: scheduleID == nil ? nil : true, expert: expertID, imported: imported)
     }
 }
 
@@ -373,6 +385,8 @@ struct SessionSummary: Codable, Sendable, Equatable {
     /// Absent while a turn is open, once the chat has been read, and on a chat that has not moved
     /// in ``LastWords/window``: a list shows it only on an unread row, so it rides on no other.
     var lastWords: String? = nil
+    /// The conversation was found in its agent's own list (see ``Session/imported``).
+    var imported: Bool? = nil
 }
 
 /// The agents working for one session, as a list row can describe them.

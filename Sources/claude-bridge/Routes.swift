@@ -227,6 +227,10 @@ struct BridgeStatus: Encodable {
     /// Protocol version of the terminals this bridge holds for its clients (`/terminals`): a shell
     /// on this machine that outlives the client that opened it.
     var terminals = 1
+    /// Protocol version of the agents' own conversations: the chats opencode or Oh My Pi hold
+    /// themselves are listed and opened here under the ids those agents gave them, for a client
+    /// that asks (`X-Client-Features: agent-sessions`).
+    var agentSessions = 1
 }
 
 struct AuthCodeRequest: Decodable {
@@ -242,11 +246,34 @@ func registerRoutes(
     watcher: TranscriptWatcher, updater: UpdateService, auth: AuthService,
     permissions: MachinePermissionService, hub: Hub,
     observer: ObserverLoop, defaults: MachineDefaults, hasAuth: Bool, projectsDir: String,
-    tickets: FileTickets, edits: EditLedger? = nil, waitMax: TimeInterval = 10800
+    tickets: FileTickets, edits: EditLedger? = nil, conversations: AgentConversations? = nil,
+    waitMax: TimeInterval = 10800
 ) {
     @Sendable func adoptIfNeeded(_ id: String) async {
-        guard await store.get(id) == nil, let discovered = await index.session(id) else { return }
-        _ = await store.adopt(discovered)
+        guard await store.get(id) == nil else { return }
+        if let discovered = await index.session(id) {
+            _ = await store.adopt(discovered)
+        } else if let found = await conversations?.conversation(id) {
+            _ = await store.adopt(found)
+        }
+    }
+
+    /// Whether the app asking shows the agents' own conversations. One that also reaches an
+    /// agent directly already lists them from there, and is not shown each a second time.
+    @Sendable func showsAgentSessions(_ request: Request) -> Bool {
+        clientFeatures(request)?.contains(clientFeatureAgentSessions) == true
+    }
+
+    /// A stored conversation with an agent, brought up to the agent's own copy when somebody
+    /// continued it elsewhere since this bridge last read it.
+    @Sendable func caughtUp(_ session: Session) async -> Session {
+        guard let conversations, let agentID = session.agentSessionID,
+            let row = await conversations.currentRow(agentID),
+            await store.agentCopyMoved(session.id, to: row.updatedAt),
+            let history = await conversations.history(of: agentID)
+        else { return session }
+        await store.mergeAgentHistory(session.id, history)
+        return await store.get(session.id) ?? session
     }
 
     router.get("health") { _, _ in "ok" }
@@ -280,6 +307,7 @@ func registerRoutes(
             }
         }
         let attachment = await hub.attach(sinceEpoch: sinceEpoch, sinceSeq: sinceSeq)
+        let agentSessions = showsAgentSessions(request)
         let epoch = await hub.epoch
         let oldest = await hub.oldestReplayableSeq
 
@@ -295,11 +323,19 @@ func registerRoutes(
             func encode<Value: Encodable>(_ value: Value) -> Data {
                 (try? JSONCoding.encoder.encode(value)) ?? Data("{}".utf8)
             }
+            /// Sends a position in the log with nothing at it, for a frame this app is not shown.
+            /// The position still goes out: a client reads a missing one as a hole in the log
+            /// and re-reads everything it shows.
+            func writeSkipped(seq: UInt64) async throws {
+                try await writeFrame(seq: seq, event: "skip", json: Data("{}".utf8))
+            }
             func writeHub(_ frame: HubFrame) async throws {
                 switch frame.event {
                 case .session(let id, let event):
                     let payload = SessionFramePayload(session: id, event: event)
                     try await writeFrame(seq: frame.seq, event: "session", json: encode(payload))
+                case .listUpsert(let summary) where summary.imported == true && !agentSessions:
+                    try await writeSkipped(seq: frame.seq)
                 case .listUpsert(let summary):
                     try await writeFrame(seq: frame.seq, event: "list.upsert", json: encode(summary))
                 case .listRemove(let id):
@@ -316,6 +352,7 @@ func registerRoutes(
                 }
             }
 
+            if agentSessions { await conversations?.streamOpened() }
             do {
                 let hello = StreamHello(
                     proto: 2, epoch: epoch, seq: attachment.headSeq, oldestSeq: oldest,
@@ -332,9 +369,11 @@ func registerRoutes(
                 }
             } catch {
                 await hub.detach(attachment.id)
+                if agentSessions { await conversations?.streamClosed() }
                 throw error
             }
             await hub.detach(attachment.id)
+            if agentSessions { await conversations?.streamClosed() }
             try await writer.finish(nil)
         }
         var headers = HTTPFields()
@@ -450,10 +489,15 @@ func registerRoutes(
     }
 
     router.get("sessions") { request, _ in
+        let agentSessions = showsAgentSessions(request)
+        if agentSessions { await conversations?.noteInterest() }
         // The observer already computed this within the last second; recomputing per request
         // is what made the route take fifteen seconds under a live turn.
         let warm = await observer.summariesSnapshot()
-        if !warm.isEmpty { return validatedJSONResponse(warm, request: request) }
+        if !warm.isEmpty {
+            return validatedJSONResponse(
+                agentSessions ? warm : warm.filter { $0.imported != true }, request: request)
+        }
         let active = await index.activeIDs(within: TranscriptIndex.activityWindow)
         let dates = await index.transcriptDates()
         let agents = await index.agentActivity()
@@ -461,13 +505,14 @@ func registerRoutes(
         let words = await index.transcriptLastWords()
         let stored = await store.list(
             activeClaudeIDs: active, transcriptDates: dates, agents: agents, settings: settings,
-            lastWords: words)
+            lastWords: words, agentDates: await conversations?.dates() ?? [:])
         let (claimed, hidden) = await store.excludedTranscriptIDs()
         let discovered = await index.list(excluding: claimed, hidden: hidden)
+        let found = await conversations?.summaries(excluding: claimed, hidden: hidden) ?? []
         return validatedJSONResponse(
-            await store.stampingMarks(stored + discovered).sorted {
-                ($0.updatedAt, $0.id) > ($1.updatedAt, $1.id)
-            },
+            await store.stampingMarks(stored + discovered + found)
+                .filter { agentSessions || $0.imported != true }
+                .sorted { ($0.updatedAt, $0.id) > ($1.updatedAt, $1.id) },
             request: request)
     }
 
@@ -619,11 +664,13 @@ func registerRoutes(
         return jsonResponse(report)
     }
 
-    router.get("sessions/:id/revision") { _, context in
+    router.get("sessions/:id/revision") { request, context in
         let id = context.parameters.get("id") ?? ""
+        let agentSessions = showsAgentSessions(request)
         if let session = await store.get(id) {
             let live = await liveness(of: session)
             let observed = await observer.summary(for: id)
+            if agentSessions, session.agent != nil { await conversations?.noteInterest() }
             let work = await store.backgroundWork(for: id)
             return jsonResponse(
                 SessionRevision(
@@ -634,7 +681,7 @@ func registerRoutes(
                     backgroundSince: live.turnOpen ? nil : work?.since,
                     backgroundStalled: live.turnOpen ? nil : work?.stalled))
         }
-        if let observed = await observer.summary(for: id) {
+        if let observed = await observer.summary(for: id), agentSessions || observed.imported != true {
             return jsonResponse(
                 SessionRevision(
                     updatedAt: observed.updatedAt, active: observed.active ?? false,
@@ -646,12 +693,17 @@ func registerRoutes(
                     updatedAt: await index.updatedAt(for: id) ?? .distantPast,
                     active: await index.hasOpenTurn(id), turnOpen: await index.hasOpenTurn(id)))
         }
+        if agentSessions, let row = await conversations?.row(id) {
+            await conversations?.noteInterest()
+            return jsonResponse(SessionRevision(updatedAt: row.updatedAt, active: false, turnOpen: false))
+        }
         return jsonResponse(["error": "not found"], status: .notFound)
     }
 
     router.get("sessions/:id") { request, context in
         let id = context.parameters.get("id") ?? ""
-        if var session = await store.get(id) {
+        if let stored = await store.get(id) {
+            var session = showsAgentSessions(request) ? await caughtUp(stored) : stored
             await store.backfillChaptersIfNeeded(id)
             let live = await liveness(of: session)
             session.active = live.active
@@ -703,6 +755,12 @@ func registerRoutes(
                 discovered.turnOpen = open
             }
             return validatedJSONResponse(discovered, request: request)
+        }
+        if showsAgentSessions(request), var found = await conversations?.conversation(id) {
+            await conversations?.noteInterest()
+            found.active = false
+            found.turnOpen = false
+            return validatedJSONResponse(found, request: request)
         }
         return jsonResponse(["error": "not found"], status: .notFound)
     }
@@ -998,17 +1056,31 @@ func registerRoutes(
         return jsonResponse(MarksLookupAnswer(marks: found.mapValues { .init(readAt: $0) }))
     }
 
-    router.delete("sessions/:id") { _, context in
+    /// Deletes the agent's own copies of a conversation, so they do not come back as chats
+    /// found in the agent's list. One the agent cannot delete is hidden here instead.
+    @Sendable func deleteAgentCopies(_ ids: [String]) async {
+        guard let conversations else { return }
+        for id in ids {
+            if await conversations.delete(id) { continue }
+            await store.hideTranscript(id)
+            await conversations.forget(id)
+        }
+    }
+
+    router.delete("sessions/:id") { request, context in
         let id = context.parameters.get("id") ?? ""
         let transcripts = await store.ownedTranscriptIDs(id)
+        var copies = showsAgentSessions(request) ? await store.agentCopies(of: id) : []
+        if await store.get(id) == nil, await conversations?.row(id) != nil { copies = [id] }
         await store.delete(id)
         for transcript in transcripts where await index.contains(transcript) {
             await store.hideTranscript(transcript)
         }
+        await deleteAgentCopies(copies)
         return jsonResponse(["ok": true])
     }
 
-    router.post("sessions/:id/clear") { _, context in
+    router.post("sessions/:id/clear") { request, context in
         let id = context.parameters.get("id") ?? ""
         await adoptIfNeeded(id)
         guard await !store.hasQueuedOrRunningTurn(id) else {
@@ -1019,7 +1091,9 @@ func registerRoutes(
                 ],
                 status: .conflict)
         }
+        let copies = showsAgentSessions(request) ? await store.agentCopies(of: id) : []
         await store.clear(id)
+        await deleteAgentCopies(copies)
         return jsonResponse(["ok": true])
     }
 
@@ -1138,13 +1212,19 @@ func registerRoutes(
         return jsonResponse(["ok": true])
     }
 
-    router.post("sessions/:id/fork") { _, context in
+    router.post("sessions/:id/fork") { request, context in
         let id = context.parameters.get("id") ?? ""
         await adoptIfNeeded(id)
-        if let agent = await store.get(id)?.agentName {
-            return jsonResponse(
-                ["error": "A conversation with \(agent) cannot be forked. Carry it instead."],
-                status: .conflict)
+        if let source = await store.get(id), let agent = source.agent {
+            let branches = showsAgentSessions(request) ? await conversations?.forks(agent) == true : false
+            guard branches, source.agentSessionID != nil else {
+                return jsonResponse(
+                    [
+                        "error":
+                            "A conversation with \(source.agentName ?? agent) cannot be forked. Carry it instead."
+                    ],
+                    status: .conflict)
+            }
         }
         guard let session = await store.fork(id) else {
             return jsonResponse(["error": "not found"], status: .notFound)
@@ -1324,6 +1404,9 @@ struct FileTicketAnswer: Encodable {
 
 /// What the app sending a request says it can show (`X-Client-Features`, comma-separated), nil
 /// for an app that says nothing.
+/// The feature an app declares to be shown the agents' own conversations.
+let clientFeatureAgentSessions = "agent-sessions"
+
 func clientFeatures(_ request: Request) -> [String]? {
     guard let name = HTTPField.Name("X-Client-Features"), let raw = request.headers[name] else {
         return nil
