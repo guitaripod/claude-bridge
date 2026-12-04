@@ -4,6 +4,12 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.50.0 — 2026-12-04
+
+- The subagents opencode starts stay inside the chat that started them. opencode keeps every subagent as a session of its own and lists them next to your chats, so two thirds of a busy machine's opencode list was not chats at all. They are off the list now, and the chat that started one shows it as a subagent: what it was asked, whether it is still at work, and its own messages when you open it.
+- A new name for an opencode chat reaches opencode. Rename the chat in Tailscode and opencode's own screens show the same name. A name given while a turn runs is written once the turn ends, so it does not race the name opencode gives the chat itself.
+- The Live Activity says a chat needs you while opencode or Oh My Pi waits for your leave. Before, the card kept saying the turn was at work while it stood still on a permission card.
+
 ## 1.49.0 — 2026-12-04
 
 - An opencode chat can be wound back. Pick one of your own messages and the bridge sets it and everything after it aside and has opencode put the files it changed since back as they were, the way opencode's own undo does. Nothing is lost yet: Restore brings the messages and the files back, and your next message makes it final, at which point opencode forgets what was set aside. A second undo further back replaces the first, a message sent while opencode is still putting files back waits and then starts, and an undo you make final or take back in opencode's own terminal is followed here. It shows in the Tailscode builds that follow this release, on chats with an agent that keeps snapshots (opencode today); a chat with Claude Code or Oh My Pi says nothing of it.

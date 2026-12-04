@@ -27,6 +27,15 @@ actor AgentConversations {
         var updatedAt: Date
     }
 
+    /// A session an agent started for a subagent of a conversation: listed by the agent like a
+    /// conversation, shown to a person under the conversation that started it.
+    struct Subagent: Sendable, Equatable {
+        var row: Row
+        var parent: String
+        var kind: String?
+        var startedAt: Date?
+    }
+
     /// A conversation's history read from its agent, and the date of the copy that was read.
     struct History: Sendable, Equatable {
         var row: Row
@@ -40,6 +49,8 @@ actor AgentConversations {
     private let workdir: String
     private let attachments: URL
     private var rows: [String: Row] = [:]
+    private var subagents: [String: Subagent] = [:]
+    private var familySource: (@Sendable (_ agent: String) async -> (any AgentFamily)?)?
     private var libraries: [String: any AgentLibrary] = [:]
     /// The agent each library was made for, as it was last seen hosted.
     private var librarians: [String: HostedAgent] = [:]
@@ -67,6 +78,9 @@ actor AgentConversations {
     static let retryAfter: TimeInterval = 60
     static let pageLimit = 400
     static let historiesKept = 12
+    /// How long after a subagent's session last changed it still reads as at work, while its
+    /// conversation's turn runs.
+    static let subagentQuiet: TimeInterval = 30
     static let untitled = "Untitled chat"
 
     init(agents: AgentService, workdir: String, stateDirectory: URL) {
@@ -81,6 +95,12 @@ actor AgentConversations {
     }
 
     func observe(_ change: @escaping @Sendable () -> Void) { onChange = change }
+
+    /// Answers which of an agent's sessions are a subagent's, in place of the agent's own
+    /// record, for a test.
+    func use(family source: @escaping @Sendable (_ agent: String) async -> (any AgentFamily)?) {
+        familySource = source
+    }
 
     /// Hands over the marks an earlier server kept for an agent's conversations, each time a
     /// listing finds that they moved.
@@ -288,6 +308,7 @@ actor AgentConversations {
             histories[id] = nil
             changed = true
         }
+        for (id, held) in subagents where !known.contains(held.row.agent) { subagents[id] = nil }
         for id in libraries.keys where !known.contains(id) {
             librarians[id] = nil
             inherited[id] = nil
@@ -310,13 +331,17 @@ actor AgentConversations {
         var cursor: String?
         var pages = 0
         var complete = false
+        var family: [String: AgentChild]? = whole ? await children(of: agent) : nil
         do {
             repeat {
                 let page = try await library.page(after: cursor)
+                if family == nil, page.rows.contains(where: { isUnplaced($0.id) }) {
+                    family = await children(of: agent)
+                }
                 var news = false
                 for listed in page.rows {
                     seen.insert(listed.id)
-                    if take(listed, from: agent) { news = true }
+                    if take(listed, from: agent, child: family?[listed.id]) { news = true }
                 }
                 if news { changed = true }
                 cursor = page.nextCursor
@@ -340,7 +365,27 @@ actor AgentConversations {
             dropName(id)
             changed = true
         }
+        for (id, held) in subagents where held.row.agent == agent.id && !seen.contains(id) {
+            subagents[id] = nil
+        }
         return changed
+    }
+
+    /// A listed session nobody has placed yet, as a person's conversation or as a subagent's.
+    private func isUnplaced(_ id: String) -> Bool { rows[id] == nil && subagents[id] == nil }
+
+    /// The sessions the agent's own record says it started for subagents, by id. Empty for an
+    /// agent that keeps no such record, and when it could not be asked: a session is then a
+    /// conversation, as it was before anybody asked.
+    private func children(of agent: HostedAgent) async -> [String: AgentChild] {
+        let family: (any AgentFamily)?
+        if let familySource {
+            family = await familySource(agent.id)
+        } else {
+            family = await agents.rewinder(for: agent.id) as? any AgentFamily
+        }
+        let found = (try? await family?.children()) ?? []
+        return Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// Keeps what the library says an earlier server knew, and hands on the marks when they
@@ -355,14 +400,54 @@ actor AgentConversations {
 
     /// Records one listed conversation and answers whether that told the bridge anything. A
     /// conversation the agent dates no change for keeps the date it was first seen with.
-    private func take(_ listed: AgentSessionRow, from agent: HostedAgent) -> Bool {
+    /// A session the agent started for a subagent is kept apart, and taken off the list when it
+    /// stood there before the agent's record was read.
+    private func take(_ listed: AgentSessionRow, from agent: HostedAgent, child: AgentChild?) -> Bool {
         if let directory = listed.directory, Self.same(directory, agents.probePath) { return false }
+        let held = rows[listed.id]?.updatedAt ?? subagents[listed.id]?.row.updatedAt
         let row = Row(
             id: listed.id, agent: agent.id, agentName: agent.name, directory: listed.directory,
-            title: listed.title, updatedAt: listed.updatedAt ?? rows[listed.id]?.updatedAt ?? Date())
+            title: listed.title, updatedAt: listed.updatedAt ?? held ?? Date())
+        if let child {
+            subagents[listed.id] = Subagent(
+                row: row, parent: child.parent, kind: child.kind, startedAt: child.startedAt)
+            guard rows.removeValue(forKey: listed.id) != nil else { return false }
+            histories[listed.id] = nil
+            dropName(listed.id)
+            return true
+        }
+        if var known = subagents[listed.id] {
+            known.row = row
+            subagents[listed.id] = known
+            return false
+        }
         guard rows[listed.id] != row else { return false }
         rows[listed.id] = row
         return true
+    }
+
+    // MARK: - Subagents
+
+    /// What a conversation's agent started under it, newest first. One reads as at work while
+    /// the conversation's turn runs and its session changed a moment ago.
+    func subagents(of id: String, running: Bool, now: Date = Date()) -> [SubagentSummary] {
+        lastInterest = now
+        return subagents.values.filter { $0.parent == id }
+            .sorted { $0.row.updatedAt > $1.row.updatedAt }
+            .map { held in
+                let active = running && now.timeIntervalSince(held.row.updatedAt) < Self.subagentQuiet
+                return SubagentSummary(
+                    id: held.row.id, title: held.row.title ?? "Agent", agentType: held.kind,
+                    updatedAt: held.row.updatedAt, active: active, completed: !active,
+                    startedAt: held.startedAt)
+            }
+    }
+
+    /// What a subagent of a conversation did, read from its agent the way a conversation is.
+    func subagentMessages(_ id: String, of parent: String) async -> [Message]? {
+        guard let held = subagents[id], held.parent == parent else { return nil }
+        lastInterest = Date()
+        return await libraries[held.row.agent]?.transcript(of: held.row)?.messages
     }
 
     /// Whether two spellings name one directory, whatever links stand in either.

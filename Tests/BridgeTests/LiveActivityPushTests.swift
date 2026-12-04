@@ -217,6 +217,53 @@ struct LiveActivityPushTests {
         #expect(await recorder.pushes().count == 1)
     }
 
+    @Test("A turn that stops to ask leave says it needs the person until it is answered, whatever else arrives")
+    func leaveAsked() async {
+        let recorder = Recorder()
+        let pusher = LiveActivityPusher(transport: recorder)
+        let ask = PermissionAsk(
+            id: "p1", title: "rm -rf build", tool: "Bash", toolCallID: "t1", offers: ["once", "reject"],
+            askedAt: start)
+        await pusher.register(registration(), sessionID: "s", turnOpen: true)
+        await pusher.noteEvent(running("t1"), sessionID: "s", now: start.addingTimeInterval(5))
+        await pusher.noteEvent(.permissions([ask]), sessionID: "s", now: start.addingTimeInterval(6))
+        await pusher.noteEvent(running("t2", "Read"), sessionID: "s", now: start.addingTimeInterval(7))
+        await pusher.noteEvent(.permissions([ask]), sessionID: "s", now: start.addingTimeInterval(8))
+        await pusher.settled()
+        var pushes = await recorder.pushes()
+        #expect(pushes.map(\.detail) == ["tool", "approval"])
+        #expect(pushes.last?.phase == "approval")
+        #expect(pushes.last?.priority == "10")
+        let card = await pusher.card("s")
+        #expect(
+            card.map { LiveActivityPusher.staleDate($0, now: start.addingTimeInterval(8)) }
+                == start.addingTimeInterval(8 + LiveActivityPusher.staleAfter))
+
+        await pusher.noteEvent(.permissions([]), sessionID: "s", now: start.addingTimeInterval(20))
+        await pusher.noteEvent(.permissions([]), sessionID: "s", now: start.addingTimeInterval(21))
+        await pusher.settled()
+        pushes = await recorder.pushes()
+        #expect(pushes.map(\.detail) == ["tool", "approval", "tool"])
+        #expect(await pusher.card("s")?.tool == "Read")
+    }
+
+    @Test("Leave asked of a turn that then ends is not carried into the next one")
+    func leaveEndsWithTheTurn() async {
+        let recorder = Recorder()
+        let pusher = LiveActivityPusher(transport: recorder)
+        let ask = PermissionAsk(
+            id: "p1", title: "rm -rf build", tool: "Bash", toolCallID: nil, offers: ["once"], askedAt: start)
+        await pusher.register(registration(), sessionID: "s", turnOpen: true)
+        await pusher.noteEvent(.permissions([ask]), sessionID: "s", now: start.addingTimeInterval(5))
+        await pusher.endTurn(
+            sessionID: "s", toolCount: 0, ending: .finished, title: "", now: start.addingTimeInterval(30))
+        await pusher.noteEvent(.status("running"), sessionID: "s", now: start.addingTimeInterval(60))
+        await pusher.noteEvent(running("t1"), sessionID: "s", now: start.addingTimeInterval(61))
+        await pusher.settled()
+        let pushes = await recorder.pushes()
+        #expect(pushes.map(\.detail) == ["approval", "finished", "thinking", "tool"])
+    }
+
     @Test("A tool that finishes hands the card back to thinking, keeping the tool as context")
     func toolFinishing() async {
         let recorder = Recorder()

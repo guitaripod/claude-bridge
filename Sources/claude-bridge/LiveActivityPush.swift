@@ -394,6 +394,8 @@ actor LiveActivityPusher {
     private var cards: [String: LiveActivityCard]
     private var countedTools: [String: Set<String>] = [:]
     private var openTools: [String: [OpenTool]] = [:]
+    /// The conversations whose turn has stopped to ask the person's leave.
+    private var awaitingLeave: Set<String> = []
     private var deliveries: [String: (id: UUID, task: Task<Void, Never>)] = [:]
     /// Whether the latest turn this bridge started for each conversation runs at ultracode, by the
     /// chat's effort or by the word. Kept beside the cards rather than on one, because the turn
@@ -576,6 +578,10 @@ actor LiveActivityPusher {
             card.failed = true
             cards[sessionID] = card
             return
+        case .permissions(let asks):
+            guard !card.isSettled else { return }
+            noteLeave(asked: !asks.isEmpty, of: card, sessionID: sessionID, now: now)
+            return
         default:
             break
         }
@@ -617,12 +623,7 @@ actor LiveActivityPusher {
                     return
                 }
                 openTools[sessionID]?.remove(at: index)
-                if let still = openTools[sessionID]?.last {
-                    card.detail = Self.detail(runningTool: still.name).rawValue
-                    card.tool = still.name
-                } else {
-                    card.detail = CardDetail.thinking.rawValue
-                }
+                restateWork(&card)
             }
         case .partTextDelta:
             card.detail = CardDetail.writing.rawValue
@@ -632,6 +633,7 @@ actor LiveActivityPusher {
             cards[sessionID] = card
             return
         }
+        if awaitingLeave.contains(sessionID) { card.detail = CardDetail.approval.rawValue }
         let changed = card.detail != before
         let since = now.timeIntervalSince(card.lastPushAt)
         let moved = card.brief?.shape != shapeBefore && since > Self.briefGap
@@ -642,6 +644,38 @@ actor LiveActivityPusher {
         card.lastPushAt = now
         cards[sessionID] = card
         push(card, event: "update", priority: changed ? "10" : "5", now: now)
+    }
+
+    /// A hosted agent stopped to ask the person's leave, or was answered. While it asks, the card
+    /// says the turn needs them whatever else of the turn arrives; answered, it says what the
+    /// turn is at again.
+    private func noteLeave(asked: Bool, of held: LiveActivityCard, sessionID: String, now: Date) {
+        var card = held
+        let before = card.detail
+        if asked {
+            awaitingLeave.insert(sessionID)
+            card.detail = CardDetail.approval.rawValue
+        } else if awaitingLeave.remove(sessionID) != nil {
+            restateWork(&card)
+        }
+        guard card.detail != before else {
+            cards[sessionID] = card
+            return
+        }
+        card.lastPushAt = now
+        cards[sessionID] = card
+        persist()
+        push(card, event: "update", priority: "10", now: now)
+    }
+
+    /// What a turn at work is doing: the newest tool still open, or thinking.
+    private func restateWork(_ card: inout LiveActivityCard) {
+        if let still = openTools[card.sessionID]?.last {
+            card.detail = Self.detail(runningTool: still.name).rawValue
+            card.tool = still.name
+        } else {
+            card.detail = CardDetail.thinking.rawValue
+        }
     }
 
     /// A turn this bridge started, and whether it runs at ultracode, which the card wears as the
@@ -905,6 +939,7 @@ actor LiveActivityPusher {
     private func forgetTools(_ sessionID: String) {
         countedTools[sessionID] = nil
         openTools[sessionID] = nil
+        awaitingLeave.remove(sessionID)
     }
 
     static func payload(
@@ -949,10 +984,10 @@ actor LiveActivityPusher {
     }
 
     /// When the phone redraws a live card as having heard nothing: the wall's quiet threshold
-    /// after the turn last moved. A turn waiting on its question is waiting, not quiet, and a card
-    /// that has seen nothing move keeps the old half hour.
+    /// after the turn last moved. A turn waiting on its question or for leave is waiting, not
+    /// quiet, and a card that has seen nothing move keeps the old half hour.
     static func staleDate(_ card: LiveActivityCard, now: Date) -> Date {
-        guard card.reading != .question, let moved = card.brief?.moved else {
+        guard card.reading != .question, card.reading != .approval, let moved = card.brief?.moved else {
             return now.addingTimeInterval(staleAfter)
         }
         let quiet = moved.addingTimeInterval(quietAfter)

@@ -46,7 +46,7 @@ struct AgentRewindFailure: Error, Equatable {
 /// What an agent that keeps snapshots of the files it changes lends the bridge: winding one of
 /// its conversations back to something the person said, and undoing that.
 ///
-/// ACP has no word for it, so each agent that can is asked in its own way (``OpencodeRewinder``),
+/// ACP has no word for it, so each agent that can is asked in its own way (``OpencodeAPI``),
 /// chosen by the agent's recipe (``AgentRewindStyle``). The bridge only ever asks between turns.
 protocol AgentRewinder: Sendable {
     /// Whether this copy of the agent answers at all: an older one lacks the command.
@@ -59,6 +59,30 @@ protocol AgentRewinder: Sendable {
     func restore(_ sessionID: String) async throws
     /// The message the conversation stands wound back to, nil when no revert stands.
     func standing(in sessionID: String) async throws -> String?
+}
+
+/// What an agent that names its own conversations lends the bridge: writing the name a person
+/// gave one where the agent keeps its own, so the agent's own screens say it too.
+protocol AgentTitler: Sendable {
+    func retitle(_ sessionID: String, to title: String) async throws
+}
+
+/// A session an agent started for a subagent, as the agent's own record names it.
+struct AgentChild: Sendable, Equatable {
+    var id: String
+    /// The session that started it.
+    var parent: String
+    /// The kind of subagent, as the agent names it (`general`, `explore`).
+    var kind: String?
+    var startedAt: Date?
+}
+
+/// What an agent that gives every subagent a session of its own lends the bridge: which of the
+/// sessions it lists are those. To the agent each is a conversation like any other; to a person
+/// it is what one of their conversations did, so it is kept off their list and read under the
+/// conversation that started it.
+protocol AgentFamily: Sendable {
+    func children() async throws -> [AgentChild]
 }
 
 /// Finds, in an agent's own record, the message of the person's that this bridge holds under a

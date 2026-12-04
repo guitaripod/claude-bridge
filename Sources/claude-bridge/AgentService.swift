@@ -312,7 +312,7 @@ actor AgentService {
         let rewinder: any AgentRewinder
         switch style {
         case .opencodeAPI:
-            rewinder = OpencodeRewinder(
+            rewinder = OpencodeAPI(
                 executable: base.executable, prefix: base.prefix,
                 environment: environment(for: id, extra: base.environment))
         }

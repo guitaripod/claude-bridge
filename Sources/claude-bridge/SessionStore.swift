@@ -219,6 +219,8 @@ actor SessionStore {
     /// When each agent conversation's last turn here ended, for the short while its agent is
     /// still writing that turn down.
     private var agentTurnClosedAt: [String: Date] = [:]
+    /// Names given to a hosted agent's conversation while a turn ran, owed to the agent.
+    private var namesOwed: [String: String] = [:]
     /// The turn each agent's open prompt is feeding, by when that turn began. An agent that asks
     /// the person something stays inside one prompt across the turn that asked and the turn the
     /// answer starts, so the prompt's end closes whichever of them it is feeding and no other.
@@ -772,7 +774,39 @@ actor SessionStore {
         persistNow()
         if rechaptered { publishChapters(id) }
         toCard { await $0.retitle(sessionID: id, title: title) }
+        writeNameBack(id, title)
         return true
+    }
+
+    /// Writes the name a person gave a hosted agent's conversation where the agent keeps its
+    /// own, for an agent that names its conversations (``AgentTitler``). The name here stands
+    /// whatever the agent answers, so it is asked once and not waited on; asked while a turn
+    /// runs it would race the agent's own naming of the conversation, so it waits for the turn.
+    private func writeNameBack(_ id: String, _ title: String) {
+        guard let agent = sessions[id]?.agent, let theirs = sessions[id]?.agentSessionID else { return }
+        guard openTurns[id] == nil else {
+            namesOwed[id] = title
+            return
+        }
+        namesOwed[id] = nil
+        Task { [weak self] in
+            guard let titler = await self?.rewinder(for: agent) as? any AgentTitler else { return }
+            try? await titler.retitle(theirs, to: title)
+        }
+    }
+
+    /// A turn ended: a name given while it ran is written back now.
+    private func writeOwedName(_ id: String) {
+        guard let title = namesOwed[id] else { return }
+        writeNameBack(id, title)
+    }
+
+    /// The agent's own session a hosted agent's conversation goes on in and whether its turn
+    /// runs, for reading what the agent started under it. Nil for Claude Code's own.
+    func agentSession(of id: String) -> (session: String, running: Bool)? {
+        guard let session = sessions[id], session.agent != nil, let theirs = session.agentSessionID
+        else { return nil }
+        return (theirs, openTurns[id] != nil)
     }
 
     /// Every conversation with a turn this bridge is holding a slot for, running or queued.
@@ -788,6 +822,7 @@ actor SessionStore {
     func delete(_ id: String) {
         pendingPrompts[id] = nil
         discardQueue(id)
+        namesOwed[id] = nil
         sessions[id] = nil
         closeTurn(id, fallback: nil)
         inFlight.remove(id)
@@ -2389,6 +2424,7 @@ actor SessionStore {
         let now = Date()
         sessions[id]?.agentSyncedAt = now
         agentTurnClosedAt[id] = now
+        writeOwedName(id)
     }
 
     // MARK: - What an agent asks of the person
@@ -2592,8 +2628,13 @@ actor SessionStore {
         (agentPermissions[id] ?? []).map(\.card)
     }
 
+    /// The requests for leave a conversation holds, on the wire and on its Live Activity, which
+    /// says the turn needs the person for as long as one is held.
     private func publishPermissions(_ id: String) {
-        broadcaster(for: id).send(.permissions(heldPermissions(id)))
+        let asks = heldPermissions(id)
+        broadcaster(for: id).send(.permissions(asks))
+        let now = Date()
+        toCard { await $0.noteEvent(.permissions(asks), sessionID: id, now: now) }
     }
 
     enum PermissionOutcome: Equatable {

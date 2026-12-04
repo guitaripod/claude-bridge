@@ -7,14 +7,15 @@ enum AgentRewindStyle: String, Sendable, Codable {
     case opencodeAPI
 }
 
-/// Winds opencode's conversations back through opencode's own API.
+/// What the bridge asks of opencode's own API, which says what ACP has no word for: winding a
+/// conversation back, the name a conversation goes by, and which sessions are a subagent's.
 ///
 /// opencode snapshots the files a turn changes and can stage a revert to any of the person's
 /// messages: the files go back, the messages from there on stay in its store, and its next
 /// prompt drops them. None of that is said over ACP, so it is asked of `opencode api`, which
 /// answers a request against a private server of its own and exits. The ACP process a
 /// conversation runs in reads the same store and honours a revert staged this way.
-struct OpencodeRewinder: AgentRewinder {
+struct OpencodeAPI: AgentRewinder, AgentTitler, AgentFamily {
     /// How one question is put to opencode: a request, answered with a status and a body.
     typealias Ask = @Sendable (_ method: String, _ path: String, _ body: Data?) async -> Answer?
 
@@ -39,6 +40,7 @@ struct OpencodeRewinder: AgentRewinder {
     }
 
     static let pageSize = 50
+    static let listPageSize = 1000
     /// Pages read looking for a message before giving up: far more than a conversation's newest
     /// stretch needs, and a bound on a store that never says it ended.
     static let pageLimit = 200
@@ -72,6 +74,29 @@ struct OpencodeRewinder: AgentRewinder {
 
     func restore(_ sessionID: String) async throws {
         _ = try await said("DELETE", "/api/session/\(sessionID)/revert", nil)
+    }
+
+    func retitle(_ sessionID: String, to title: String) async throws {
+        _ = try await said("PATCH", "/api/session/\(sessionID)", try JSONEncoder().encode(["title": title]))
+    }
+
+    /// Every session opencode started for a subagent. Its list is read to the end: a page that
+    /// brings nothing is the end, whatever cursor came with it.
+    func children() async throws -> [AgentChild] {
+        var found: [AgentChild] = []
+        var cursor: String?
+        for _ in 0..<Self.pageLimit {
+            var query = URLComponents()
+            query.queryItems =
+                [URLQueryItem(name: "limit", value: "\(Self.listPageSize)")]
+                + (cursor.map { [URLQueryItem(name: "cursor", value: $0)] } ?? [])
+            let page: Envelope<[Listed]> = try await answer(
+                "GET", "/api/session?\(query.percentEncodedQuery ?? "")", nil)
+            found += page.data.compactMap(\.child)
+            guard !page.data.isEmpty, let next = page.cursor?.next else { break }
+            cursor = next
+        }
+        return found
     }
 
     func standing(in sessionID: String) async throws -> String? {
@@ -151,12 +176,30 @@ struct OpencodeRewinder: AgentRewinder {
 
         var prompt: AgentPrompt? {
             guard type == "user", let created = time?.created else { return nil }
-            return AgentPrompt(id: id, text: text ?? "", createdAt: OpencodeRewinder.date(created))
+            return AgentPrompt(id: id, text: text ?? "", createdAt: OpencodeAPI.date(created))
         }
     }
 
     struct Session: Decodable {
         var revert: Revert?
+    }
+
+    /// A session as opencode lists it, of which only its place in a family is read.
+    struct Listed: Decodable {
+        struct Time: Decodable {
+            var created: Double?
+        }
+
+        var id: String
+        var parentID: String?
+        var agent: String?
+        var time: Time?
+
+        var child: AgentChild? {
+            guard let parentID, !parentID.isEmpty else { return nil }
+            return AgentChild(
+                id: id, parent: parentID, kind: agent, startedAt: time?.created.map(OpencodeAPI.date))
+        }
     }
 
     struct Revert: Decodable {

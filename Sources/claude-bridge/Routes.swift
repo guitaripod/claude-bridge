@@ -1392,6 +1392,9 @@ func registerRoutes(
 
     router.get("sessions/:id/agents") { _, context in
         let id = context.parameters.get("id") ?? ""
+        if let conversations, let theirs = await agentSession(of: id, store: store, conversations: conversations) {
+            return jsonResponse(await conversations.subagents(of: theirs.session, running: theirs.running))
+        }
         let claudeID = (await store.get(id))?.claudeSessionID ?? id
         return jsonResponse(await index.subagents(for: claudeID))
     }
@@ -1399,6 +1402,12 @@ func registerRoutes(
     router.get("sessions/:id/agents/:agentID") { _, context in
         let id = context.parameters.get("id") ?? ""
         let agentID = context.parameters.get("agentID") ?? ""
+        if let conversations, let theirs = await agentSession(of: id, store: store, conversations: conversations) {
+            guard let messages = await conversations.subagentMessages(agentID, of: theirs.session) else {
+                return jsonResponse(["error": "not found"], status: .notFound)
+            }
+            return jsonResponse(SubagentTranscript(id: agentID, messages: messages))
+        }
         let claudeID = (await store.get(id))?.claudeSessionID ?? id
         guard let messages = await index.subagentMessages(sessionID: claudeID, agentID: agentID)
         else {
@@ -1475,6 +1484,16 @@ struct FileTicketAnswer: Encodable {
 /// for an app that says nothing.
 /// The feature an app declares to be shown the agents' own conversations.
 let clientFeatureAgentSessions = "agent-sessions"
+
+/// The agent's own session behind a conversation a hosted agent runs, and whether its turn
+/// runs: the one this bridge holds for it, or the conversation itself where the agent lists it
+/// and nobody has opened it here.
+private func agentSession(
+    of id: String, store: SessionStore, conversations: AgentConversations
+) async -> (session: String, running: Bool)? {
+    if let held = await store.agentSession(of: id) { return held }
+    return await conversations.row(id) == nil ? nil : (id, false)
+}
 
 func clientFeatures(_ request: Request) -> [String]? {
     guard let name = HTTPField.Name("X-Client-Features"), let raw = request.headers[name] else {

@@ -111,8 +111,78 @@ private var threeChats: [String: [String: Any]] {
     ]
 }
 
+/// An agent's record of which sessions it started for subagents, as a test writes it.
+private struct ScriptedFamily: AgentFamily {
+    let found: [AgentChild]
+
+    func children() async throws -> [AgentChild] { found }
+}
+
 @Suite("An agent's own conversations", .serialized)
 struct AgentConversationsTests {
+
+    @Test("A session the agent started for a subagent is no chat of the person's: it leaves the list and is read under the conversation that started it")
+    func keepsSubagentsUnderTheirConversation() async throws {
+        var chats = threeChats
+        chats["lib-kid"] = conversation(
+            "Explore the repo", at: "2026-12-03T11:00:00.000Z",
+            turns: [turn("t1", "look around", "found it")])
+        let machine = try await LibraryMachine(chats)
+        await machine.conversations.refresh(newestOnly: false)
+        #expect(
+            await machine.conversations.summaries(excluding: [], hidden: []).count == 4,
+            "an agent that keeps no such record lists every session as a conversation")
+        let kid = AgentChild(
+            id: "lib-kid", parent: "lib-a", kind: "explore",
+            startedAt: Date(timeIntervalSince1970: 1_800_000_000))
+        await machine.conversations.use { _ in ScriptedFamily(found: [kid]) }
+        await machine.conversations.refresh(newestOnly: false)
+        let rows = await machine.conversations.summaries(excluding: [], hidden: [])
+        #expect(Set(rows.map(\.id)) == ["lib-a", "lib-b", "lib-c"])
+        #expect(await machine.conversations.conversation("lib-kid") == nil)
+
+        let quiet = await machine.conversations.subagents(of: "lib-a", running: false)
+        #expect(quiet.map(\.id) == ["lib-kid"] && quiet.first?.title == "Explore the repo")
+        #expect(quiet.first?.agentType == "explore" && quiet.first?.startedAt == kid.startedAt)
+        #expect(quiet.first?.active == false && quiet.first?.completed == true)
+        let changed = try #require(quiet.first?.updatedAt)
+        let working = await machine.conversations.subagents(
+            of: "lib-a", running: true, now: changed.addingTimeInterval(5))
+        #expect(working.first?.active == true && working.first?.completed == false)
+        let stilled = await machine.conversations.subagents(
+            of: "lib-a", running: true, now: changed.addingTimeInterval(120))
+        #expect(stilled.first?.active == false, "a session that stopped changing is done, whatever the turn does")
+        #expect(await machine.conversations.subagents(of: "lib-b", running: true).isEmpty)
+
+        let messages = try #require(await machine.conversations.subagentMessages("lib-kid", of: "lib-a"))
+        #expect(messages.map(\.role) == [.user, .assistant] && text(of: messages[1]) == "found it")
+        #expect(await machine.conversations.subagentMessages("lib-kid", of: "lib-b") == nil)
+        #expect(await machine.conversations.subagentMessages("lib-b", of: "lib-a") == nil)
+        await machine.cleanUp()
+    }
+
+    @Test("A subagent started while the list is watched is placed by the next look at the newest page, and never shows as a chat")
+    func placesANewSubagentOnTheNewestPage() async throws {
+        let machine = try await LibraryMachine(threeChats)
+        let first = AgentChild(id: "lib-kid", parent: "lib-c", kind: "general", startedAt: nil)
+        await machine.conversations.use { _ in ScriptedFamily(found: [first]) }
+        await machine.conversations.refresh(newestOnly: false)
+        var all = try machine.read()
+        all["lib-kid"] = conversation(
+            "Run the tests", at: "2026-12-03T12:00:00.000Z", turns: [turn("t1", "run them", "green")])
+        try JSONSerialization.data(withJSONObject: all).write(to: machine.library)
+        await machine.conversations.refresh(newestOnly: true)
+        let rows = await machine.conversations.summaries(excluding: [], hidden: [])
+        #expect(Set(rows.map(\.id)) == ["lib-a", "lib-b", "lib-c"])
+        #expect(await machine.conversations.subagents(of: "lib-c", running: false).map(\.id) == ["lib-kid"])
+        all["lib-kid"] = nil
+        try JSONSerialization.data(withJSONObject: all).write(to: machine.library)
+        await machine.conversations.refresh(newestOnly: false)
+        #expect(
+            await machine.conversations.subagents(of: "lib-c", running: false).isEmpty,
+            "a subagent's session deleted elsewhere is gone here too")
+        await machine.cleanUp()
+    }
 
     @Test("Every conversation the agent holds is listed under the agent's own id, across pages")
     func listsAcrossPages() async throws {

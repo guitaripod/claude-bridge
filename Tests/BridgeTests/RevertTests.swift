@@ -498,11 +498,11 @@ struct AgentPromptMatchTests {
 }
 
 @Suite("Winding back through opencode's own API")
-struct OpencodeRewinderTests {
+struct OpencodeAPITests {
     /// opencode's API, scripted: each request is answered from a table and written down.
     private final class Script: @unchecked Sendable {
         private let lock = NSLock()
-        private var answers: [String: OpencodeRewinder.Answer] = [:]
+        private var answers: [String: OpencodeAPI.Answer] = [:]
         private var requests: [String] = []
         private var bodies: [String] = []
 
@@ -513,8 +513,8 @@ struct OpencodeRewinderTests {
         var asked: [String] { lock.withLock { requests } }
         var sent: [String] { lock.withLock { bodies } }
 
-        var rewinder: OpencodeRewinder {
-            OpencodeRewinder { [self] method, path, body in
+        var rewinder: OpencodeAPI {
+            OpencodeAPI { [self] method, path, body in
                 lock.withLock {
                     requests.append("\(method) \(path)")
                     if let body { bodies.append(String(decoding: body, as: UTF8.self)) }
@@ -595,6 +595,46 @@ struct OpencodeRewinderTests {
         #expect(script.asked == ["DELETE /api/session/ses_1/revert"])
         #expect(try await script.rewinder.standing(in: "ses_1") == "m4")
         #expect(try await script.rewinder.standing(in: "ses_2") == nil)
+    }
+
+    @Test("a name is written on opencode's own session, and a refusal to take it is said")
+    func retitle() async throws {
+        let script = Script()
+        script.answer("PATCH /api/session/ses_1", "{\"data\":{\"id\":\"ses_1\"}}")
+        script.answer(
+            "PATCH /api/session/ses_9",
+            "{\"_tag\":\"SessionNotFoundError\",\"message\":\"Session not found: ses_9\"}", succeeded: false)
+        try await script.rewinder.retitle("ses_1", to: "Fix the \"queue\"")
+        #expect(script.asked == ["PATCH /api/session/ses_1"])
+        #expect(script.sent == ["{\"title\":\"Fix the \\\"queue\\\"\"}"])
+        await #expect(throws: AgentRewindFailure(words: "opencode: Session not found: ses_9")) {
+            try await script.rewinder.retitle("ses_9", to: "Gone")
+        }
+    }
+
+    @Test("the sessions opencode started for subagents are read from its list to the end, each with the session that started it")
+    func children() async throws {
+        let script = Script()
+        script.answer(
+            "GET /api/session?limit=1000",
+            """
+            {"data":[{"id":"ses_root","time":{"created":1796396222911}},
+            {"id":"ses_kid","parentID":"ses_root","agent":"general","time":{"created":1796396441593}},
+            {"id":"ses_bare","parentID":""}],"cursor":{"next":"abc"}}
+            """)
+        script.answer(
+            "GET /api/session?limit=1000&cursor=abc",
+            "{\"data\":[{\"id\":\"ses_late\",\"parentID\":\"ses_kid\"}],\"cursor\":{\"next\":\"def\"}}")
+        script.answer("GET /api/session?limit=1000&cursor=def", "{\"data\":[],\"cursor\":{\"next\":\"def\"}}")
+        let found = try await script.rewinder.children()
+        #expect(
+            found == [
+                AgentChild(
+                    id: "ses_kid", parent: "ses_root", kind: "general",
+                    startedAt: Date(timeIntervalSince1970: 1_796_396_441.593)),
+                AgentChild(id: "ses_late", parent: "ses_kid", kind: nil, startedAt: nil),
+            ])
+        #expect(script.asked.count == 3)
     }
 
     @Test("what opencode refuses with is said in its own words")
