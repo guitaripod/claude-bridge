@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A home where omp-bridge hosted Oh My Pi: Oh My Pi's transcripts under `.omp`, and what
 /// omp-bridge kept about them under `.omp-bridge`, written the way omp-bridge writes it.

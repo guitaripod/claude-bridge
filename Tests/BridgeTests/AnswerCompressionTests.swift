@@ -2,7 +2,7 @@ import Foundation
 import Hummingbird
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A transcript is gzipped for a client that can read it; a stream is never held back by a
 /// compressor, and a picture is never compressed twice.

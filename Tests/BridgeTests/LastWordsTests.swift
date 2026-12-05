@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A row nobody has read quotes the answer that closed its last turn. These pin which words are
 /// the quote, which turns have none, and which rows are allowed to carry one.

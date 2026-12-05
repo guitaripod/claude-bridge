@@ -597,7 +597,7 @@ actor ClaudeProcess {
             clientNote: clientNote)
         process.currentDirectoryURL = URL(fileURLWithPath: launch.directory)
         var environment = ProcessInfo.processInfo.environment
-        environment["CLAUDE_CODE_ENTRYPOINT"] = "claude-bridge"
+        environment["CLAUDE_CODE_ENTRYPOINT"] = ServerIdentity.program
         process.environment = environment
         process.standardInput = stdinPipe
         process.standardOutput = stdoutPipe

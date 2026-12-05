@@ -2,7 +2,7 @@ import Foundation
 import PairingKit
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 private func status(
     state: String = "Running", dns: String? = "Box.tail1234.ts.net.",
@@ -43,7 +43,7 @@ private struct Machine {
     }
 
     func config(_ lines: String) {
-        let state = directory.appendingPathComponent(".claude-bridge")
+        let state = directory.appendingPathComponent(".tailscode-server")
         try? FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
         try? lines.write(to: state.appendingPathComponent("config.env"), atomically: true, encoding: .utf8)
     }
@@ -60,7 +60,7 @@ private struct Machine {
         return PairingContext(
             environment: merged, home: directory.path, hostname: hostname,
             tailscaleCandidates: [], isTerminal: tty,
-            executable: directory.appendingPathComponent(".claude-bridge/bin/claude-bridge").path,
+            executable: directory.appendingPathComponent(".tailscode-server/bin/tailscode-server").path,
             workingDirectory: directory.path)
     }
 
@@ -231,7 +231,7 @@ private func parsedLink(_ outcome: PairingCommand.Outcome) throws -> PairingLink
     @Test func thePortAndPasswordComeFromTheInstallersConfigWhenTheEnvironmentHasNone() throws {
         let machine = Machine()
         machine.tailscale(status())
-        machine.config("# claude-bridge configuration\nexport BRIDGE_PASSWORD=\"from file\"\nexport BRIDGE_PORT=4321\nexport BRIDGE_TAILNET_AUTH=off\n")
+        machine.config("# tailscode-server configuration\nexport BRIDGE_PASSWORD=\"from file\"\nexport BRIDGE_PORT=4321\nexport BRIDGE_TAILNET_AUTH=off\n")
         let found = try link(machine, [:])
         #expect(found.port == 4321)
         #expect(found.key == "from file")
@@ -311,7 +311,7 @@ private func parsedLink(_ outcome: PairingCommand.Outcome) throws -> PairingLink
         #expect(document["onTailnet"] as? Bool == true)
         #expect(document["keyIncluded"] as? Bool == false)
         #expect(document["hostSource"] as? String == "magicdns")
-        #expect((document["again"] as? String)?.hasSuffix("claude-bridge pair") == true)
+        #expect((document["again"] as? String)?.hasSuffix("tailscode-server pair") == true)
         let link = try #require((document["link"] as? String).flatMap { PairingLink(string: $0) })
         #expect(link.host == "box.tail1234.ts.net")
         let lines = try #require(document["qr"] as? [String])
@@ -379,7 +379,7 @@ private func parsedLink(_ outcome: PairingCommand.Outcome) throws -> PairingLink
         machine.tailscale(status())
         let outcome = machine.pair(["--color", "never"])
         #expect(outcome.stdout.hasPrefix("Scan this with Tailscode on your phone, or paste the link into Tailscode on a computer.\n"))
-        #expect(outcome.stdout.hasSuffix("Show this again any time:  ~/.claude-bridge/bin/claude-bridge pair\n"))
+        #expect(outcome.stdout.hasSuffix("Show this again any time:  ~/.tailscode-server/bin/tailscode-server pair\n"))
         let lines = outcome.stdout.split(separator: "\n")
         #expect(lines.filter { $0.hasPrefix("  tailscode://") }.count == 1)
     }
@@ -387,11 +387,11 @@ private func parsedLink(_ outcome: PairingCommand.Outcome) throws -> PairingLink
     @Test func aPathWithASpaceIsQuotedSoItCanBePasted() {
         let machine = Machine()
         var context = machine.context()
-        context.executable = "/Users/me/My Tools/claude-bridge"
-        #expect(context.invocation(program: "claude-bridge") == "'/Users/me/My Tools/claude-bridge' pair")
-        context.executable = "claude-bridge"
+        context.executable = "/Users/me/My Tools/tailscode-server"
+        #expect(context.invocation(program: "tailscode-server") == "'/Users/me/My Tools/tailscode-server' pair")
+        context.executable = "tailscode-server"
         context.environment["PATH"] = "/nonexistent"
-        #expect(context.invocation(program: "claude-bridge") == "claude-bridge pair")
+        #expect(context.invocation(program: "tailscode-server") == "tailscode-server pair")
     }
 
     @Test func aMistypedOptionIsRefusedWithTheUsage() {
@@ -410,11 +410,11 @@ private func parsedLink(_ outcome: PairingCommand.Outcome) throws -> PairingLink
     }
 
     @Test func pairIsAKnownCommandAndAnythingElseStillIsNot() {
-        #expect(PairingCommand.isRequest(["claude-bridge", "pair"]))
-        #expect(!PairingCommand.isRequest(["claude-bridge"]))
-        #expect(!PairingCommand.isRequest(["claude-bridge", "--version"]))
-        #expect(BridgeVersion.unknownCommand(["claude-bridge", "pair"]) == nil)
-        #expect(BridgeVersion.unknownCommand(["claude-bridge", "pair", "--json"]) == nil)
-        #expect(BridgeVersion.unknownCommand(["claude-bridge", "frobnicate"]) == "frobnicate")
+        #expect(PairingCommand.isRequest(["tailscode-server", "pair"]))
+        #expect(!PairingCommand.isRequest(["tailscode-server"]))
+        #expect(!PairingCommand.isRequest(["tailscode-server", "--version"]))
+        #expect(BridgeVersion.unknownCommand(["tailscode-server", "pair"]) == nil)
+        #expect(BridgeVersion.unknownCommand(["tailscode-server", "pair", "--json"]) == nil)
+        #expect(BridgeVersion.unknownCommand(["tailscode-server", "frobnicate"]) == "frobnicate")
     }
 }

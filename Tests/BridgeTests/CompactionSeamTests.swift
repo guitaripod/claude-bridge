@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A compaction is a seam in the conversation, and both records of a conversation — the turn the
 /// bridge streams and the transcript it reads back — have to hold it in the same shape, or a

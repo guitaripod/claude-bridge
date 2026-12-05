@@ -12,7 +12,7 @@ import Foundation
 /// numbered heading of CHANGELOG.md (an `Unreleased` section above it does not count), and
 /// `VersionTests` fails the build of any release that forgot to move it.
 enum BridgeVersion {
-    static let fallback = "1.51.0"
+    static let fallback = "1.52.0"
 
     /// Whether the command line only asks which build this is. Answered before anything else
     /// starts, so a script can ask an installed binary what it is without a port being bound or a
@@ -21,7 +21,7 @@ enum BridgeVersion {
         arguments.dropFirst().first.map { $0 == "--version" || $0 == "version" } ?? false
     }
 
-    static func versionLine() -> String { "claude-bridge \(fallback)" }
+    static func versionLine() -> String { "\(ServerIdentity.spoken()) \(fallback)" }
 
     /// The first word on the command line that this bridge does not know, if any.
     ///
@@ -31,7 +31,7 @@ enum BridgeVersion {
     /// too old for the question must refuse it rather than answer by starting.
     static func unknownCommand(_ arguments: [String]) -> String? {
         guard let first = arguments.dropFirst().first, !isVersionRequest(arguments),
-            first != "pair"
+            first != "pair", first != InstallMoveCommand.word
         else {
             return nil
         }
@@ -54,7 +54,7 @@ enum BridgeVersion {
     /// The checkout this binary was built from: what an update has to pull into.
     ///
     /// Set `BRIDGE_SRC` when the binary has been copied away from its checkout. Otherwise it is
-    /// derived from the running executable, which lives at `<checkout>/.build/release/claude-bridge`
+    /// derived from the running executable, which lives at `<checkout>/.build/release/tailscode-server`
     /// for every install the script produces.
     static func sourceDirectory() -> String? {
         if let configured = ProcessInfo.processInfo.environment["BRIDGE_SRC"], !configured.isEmpty {
@@ -100,15 +100,7 @@ enum BridgeVersion {
     /// The stamp as the installer last wrote it — which, between a build and a restart, describes
     /// the binary waiting on disk rather than the one running.
     static func onDisk() -> Stamp? {
-        let environment = ProcessInfo.processInfo.environment
-        let directory =
-            environment["BRIDGE_STATE_DIR"]
-            ?? environment["BRIDGE_STORE"].map {
-                URL(fileURLWithPath: $0).deletingLastPathComponent().path
-            }
-            ?? FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent(".claude-bridge").path
-        return onDisk(in: URL(fileURLWithPath: directory))
+        onDisk(in: URL(fileURLWithPath: ServerIdentity.stateDirectory()))
     }
 
     static func onDisk(in directory: URL) -> Stamp? {
@@ -254,6 +246,42 @@ enum Shell {
             kill(process.processIdentifier, SIGKILL)
         }
         process.waitUntilExit()
+    }
+
+    /// How a command ended and what it printed on either stream. A command that is not there
+    /// answers 127 and one that outran its time 124, as a shell would say it.
+    static func answer(_ executable: String, _ arguments: [String], timeout: TimeInterval = 30) -> ServiceAnswer {
+        guard let url = which(executable) else {
+            return ServiceAnswer(status: 127, output: "\(executable) is not on the PATH")
+        }
+        let process = Process()
+        process.executableURL = url
+        process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
+        let launched = try? Spawning.serialized {
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+            try process.runAllowingBusyExecutable()
+            return pipe
+        }
+        guard let pipe = launched else {
+            return ServiceAnswer(status: 127, output: "could not run \(executable)")
+        }
+        let output = Output()
+        let handle = pipe.fileHandleForReading
+        let finished = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            output.data = handle.readDataToEndOfFile()
+            finished.signal()
+        }
+        if finished.wait(timeout: .now() + timeout) == .timedOut {
+            end(process, finished: finished)
+            return ServiceAnswer(status: 124, output: "timed out after \(Int(timeout))s")
+        }
+        process.waitUntilExit()
+        return ServiceAnswer(
+            status: process.terminationStatus, output: String(data: output.data, encoding: .utf8) ?? "")
     }
 
     /// Starts a command and walks away: no pipe to read, no exit to wait for. Backgrounding
@@ -1574,8 +1602,9 @@ actor UpdateService {
     /// changes what the button on the other end promises.
     static func serviceManager() -> String {
         #if os(macOS)
-            return Shell.run("launchctl", ["list"], timeout: 10)
-                .contains("com.guitaripod.claude-bridge") ? "launchd" : "manual"
+            let listed = Shell.run("launchctl", ["list"], timeout: 10)
+            return [ServerIdentity.label, ServerIdentity.Former.label].contains(where: listed.contains)
+                ? "launchd" : "manual"
         #else
             guard let unit = systemdUnit() else { return "manual" }
             let restart = Shell.run(
@@ -1587,7 +1616,7 @@ actor UpdateService {
 
     /// The systemd unit this process belongs to, read off its own cgroup: the last path component
     /// that names a service, since the user manager itself (`user@1000.service`) is one too.
-    private static func systemdUnit() -> String? {
+    static func systemdUnit() -> String? {
         guard let cgroup = ProcessProbe.readProcText("/proc/self/cgroup") else {
             return nil
         }

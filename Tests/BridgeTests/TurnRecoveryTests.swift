@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A machine that stopped mid-turn, rebuilt on disk: a store, a transcript, and a journal that
 /// says a turn was open. Every test here is about what the bridge decides on the way back up.

@@ -1,11 +1,11 @@
 [Unit]
-Description=claude-bridge (headless claude -p HTTP/SSE sessions)
+Description=tailscode-server (the server Tailscode connects to)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=%h/Dev/swift/claude-bridge/.build/release/claude-bridge
+ExecStart=%h/Dev/swift/tailscode-server/.build/release/tailscode-server
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 Environment=BRIDGE_PASSWORD=change-me
 Environment=BRIDGE_BIND=0.0.0.0

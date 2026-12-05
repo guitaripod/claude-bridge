@@ -21,7 +21,7 @@ enum GrokUsage {
     private static let creditsURL = URL(string: "https://cli-chat-proxy.grok.com/v1/billing?format=credits")!
     private static let billingURL = URL(string: "https://cli-chat-proxy.grok.com/v1/billing")!
     private static let clientVersion = "0.2.101"
-    private static let userAgent = "claude-bridge (+https://github.com/guitaripod/claude-bridge)"
+    private static let userAgent = ServerIdentity.userAgent
 
     private static let cache = UsageSnapshotCache(name: "grok")
 

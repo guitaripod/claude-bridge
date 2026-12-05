@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 private let firstChangelog = ReleaseWorld.changelog([("1.0.0", ["The first release."])])
 private let secondChangelog = ReleaseWorld.changelog([

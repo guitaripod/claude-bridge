@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 @Suite struct RateLimitTests {
     private let now = Date(timeIntervalSince1970: 1_795_000_000)

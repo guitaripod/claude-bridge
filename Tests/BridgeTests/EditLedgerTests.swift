@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 private let epoch = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -16,7 +16,7 @@ struct EditLedgerTests {
             p='TailscodeMac/GitPanelView.swift'
             s=open(p).read()
             EOF
-            sed -i 's/a/b/' ./Sources/claude-bridge/Git.swift && mkdir -p docs/git-strata-mocks/
+            sed -i 's/a/b/' ./Sources/tailscode-server/Git.swift && mkdir -p docs/git-strata-mocks/
             """
         let names = EditScan.fileNames(in: script)
         #expect(names.contains("GitPanelView.swift"))

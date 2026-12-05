@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// What a person decides about a conversation lives on the machine that holds it, so every client
 /// reads one answer. The promise under test: the later decision wins whatever order they arrive in,

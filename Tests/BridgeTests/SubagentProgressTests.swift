@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A live subagent must say what it is doing — tool count, current tool, todo position — and the
 /// accumulator must be incremental: feeding the same bytes in two halves ends in the same state.

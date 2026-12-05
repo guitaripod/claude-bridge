@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 private actor BriefRecorder: LiveActivityTransport {
     private var sent: [Data] = []

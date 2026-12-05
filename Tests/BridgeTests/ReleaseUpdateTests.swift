@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 private let firstChangelog = ReleaseWorld.changelog([("1.0.0", ["The first release."])])
 private let secondChangelog = ReleaseWorld.changelog([
@@ -199,7 +199,7 @@ private func scenarioName(_ label: String) -> String { "\(label)-\(UUID().uuidSt
     }
 
     @Test func aBaseThatIsNeitherHttpsNorThisMachineIsNotTrusted() {
-        #expect(ReleaseInstall.trustedBase("https://github.com/guitaripod/claude-bridge/releases/latest/download") != nil)
+        #expect(ReleaseInstall.trustedBase("https://github.com/guitaripod/tailscode-server/releases/latest/download") != nil)
         #expect(ReleaseInstall.trustedBase("http://127.0.0.1:8000/x") != nil)
         #expect(ReleaseInstall.trustedBase("http://example.com/x") == nil)
         #expect(ReleaseInstall.trustedBase("ftp://127.0.0.1/x") == nil)

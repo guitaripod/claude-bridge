@@ -225,7 +225,7 @@ enum ClaudeUsage {
         request.setValue(oauthBeta, forHTTPHeaderField: "anthropic-beta")
         request.setValue("application/json", forHTTPHeaderField: "accept")
         request.setValue(
-            "claude-bridge (+https://github.com/guitaripod/claude-bridge)",
+            ServerIdentity.userAgent,
             forHTTPHeaderField: "user-agent")
         guard let (data, response) = try? await URLSession.shared.data(for: request),
             (response as? HTTPURLResponse)?.statusCode == 200,
@@ -257,7 +257,7 @@ enum ClaudeUsage {
         request.setValue(oauthBeta, forHTTPHeaderField: "anthropic-beta")
         request.setValue("application/json", forHTTPHeaderField: "accept")
         request.setValue(
-            "claude-bridge (+https://github.com/guitaripod/claude-bridge)",
+            ServerIdentity.userAgent,
             forHTTPHeaderField: "user-agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -528,8 +528,7 @@ actor UsageSnapshotCache {
 
     init(
         name: String,
-        directory: URL = FileManager.default.homeDirectoryForCurrentUser
-            .appending(path: ".claude-bridge")
+        directory: URL = URL(fileURLWithPath: ServerIdentity.homeFolder())
     ) {
         self.name = name
         self.directory = directory

@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// The desk against the machine's own service manager, with a scratch service that sleeps:
 /// what ``FormerServerTests`` scripts is what systemd and launchd really answer. It changes the

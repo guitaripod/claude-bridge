@@ -10,7 +10,7 @@ steps.json is a list of steps, each one of:
 "$SESSION" in a step's params is the id of the last session the agent opened.
 
 A permission question is answered with its first allow option (PROBE_DENY=1 refuses instead), and
-any other request from the agent is answered "method not found", the way claude-bridge answers.
+any other request from the agent is answered "method not found", the way tailscode-server answers.
 PROBE_CLIP sets how much of each line is printed, PROBE_TAIL how long to listen after the last step.
 
 To see how Antigravity behaves with no Google account, pair it with scripts/fake-gemini.py:

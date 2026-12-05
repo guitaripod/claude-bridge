@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A tailnet peer is admitted by who Tailscale says it is, not by a secret it retyped. What these
 /// pin is the reading of tailscaled's own answer and the one rule the policy applies to it — the

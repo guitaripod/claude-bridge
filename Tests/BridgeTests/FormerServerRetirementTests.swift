@@ -4,7 +4,7 @@ import Hummingbird
 import NIOCore
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 #if canImport(FoundationNetworking)
     import FoundationNetworking

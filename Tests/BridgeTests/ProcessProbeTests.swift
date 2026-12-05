@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 @Suite struct ProcessProbeTests {
     @Test("A spawned child is found under its parent, with a CPU reading and a command line")

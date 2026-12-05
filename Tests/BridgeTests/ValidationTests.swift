@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A transcript read with nothing new in it is answered by its tag, and the tag moves the moment
 /// anything in the answer does.

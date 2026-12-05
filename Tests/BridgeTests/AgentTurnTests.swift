@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A machine with one ACP agent on it: the fixture in `Fixtures/fake-acp-agent.py`, added and
 /// proved, run by the store exactly as Hermes or Gemini CLI would be.

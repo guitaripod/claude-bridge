@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 #
-# claude-bridge installer and updater.
+# tailscode-server installer and updater: the server Tailscode connects to, one per computer.
 #
-#   curl -fsSL https://raw.githubusercontent.com/guitaripod/claude-bridge/master/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/guitaripod/tailscode-server/master/install.sh | bash
 #
-# Downloads the prebuilt release for this machine into ~/.claude-bridge/bin, writes a config with a
-# generated password, and registers a service (systemd --user on Linux, launchd on macOS) so the
+# Downloads the prebuilt release for this machine into ~/.tailscode-server/bin, writes a config with
+# a generated password, and registers a service (systemd --user on Linux, launchd on macOS) so the
 # bridge comes back after a reboot. No Swift and no git are needed for that. Only when there is no
 # prebuilt release for this machine, the download fails or does not check out, or --from-source is
-# given, does it clone the repo into ~/.claude-bridge/src and build it instead.
+# given, does it clone the repo into ~/.tailscode-server/src and build it instead.
 #
 # Re-run it any time to update; --update is the same thing without touching config or service
 # files, and is what the bridge runs when a client asks it to update itself. --no-service installs
@@ -20,22 +20,71 @@
 #
 # A client app that already minted a password can pass it through the pipe:
 #
-#   curl -fsSL https://raw.githubusercontent.com/guitaripod/claude-bridge/master/install.sh | BRIDGE_PASSWORD=xxx bash
+#   curl -fsSL https://raw.githubusercontent.com/guitaripod/tailscode-server/master/install.sh | BRIDGE_PASSWORD=xxx bash
+#
+# Until 1.52.0 the server was called claude-bridge and lived in ~/.claude-bridge. An install from
+# then is moved to the names above by the server itself, the first time it starts as that install's
+# service: it can put everything back if the move does not end with the server answering, which a
+# script that is a child of the thing it would be moving cannot. So over such an install this
+# script keeps the former names (the folder, the program's file name, the service), lets the server
+# move them, and waits to say where things ended up.
 
 # shellcheck disable=SC1090
 set -euo pipefail
 
-REPO="https://github.com/guitaripod/claude-bridge"
-SRC="${BRIDGE_SRC:-$HOME/.claude-bridge/src}"
-STATE_DIR="${BRIDGE_STATE_DIR:-$HOME/.claude-bridge}"
+PROGRAM="tailscode-server"
+REPO="https://github.com/guitaripod/tailscode-server"
+OWN_DIR="$HOME/.tailscode-server"
+FORMER_PROGRAM="claude-bridge"
+FORMER_DIR="$HOME/.claude-bridge"
+
+# The folder this install lives in: the one that was named, else the server's own, else the former
+# one while an install from before the rename is still in it. The link a move leaves at the former
+# place is never the answer, whoever names it.
+choose_state_dir() {
+  local named="${BRIDGE_STATE_DIR:-}"
+  named="${named%/}"
+  if [ -n "$named" ] && [ "$named" != "$FORMER_DIR" ]; then printf '%s' "$named"
+  elif [ -n "$named" ] && [ -d "$named" ] && [ ! -L "$named" ]; then printf '%s' "$named"
+  elif [ -e "$OWN_DIR" ]; then printf '%s' "$OWN_DIR"
+  elif [ -d "$FORMER_DIR" ] && [ ! -L "$FORMER_DIR" ] &&
+    { [ -f "$FORMER_DIR/run.sh" ] || [ -f "$FORMER_DIR/config.env" ]; }; then printf '%s' "$FORMER_DIR"
+  else printf '%s' "$OWN_DIR"
+  fi
+}
+
+STATE_DIR="$(choose_state_dir)"
+FORMER=""
+[ "$STATE_DIR" = "$FORMER_DIR" ] && FORMER="1"
+# A checkout lives in the folder under the home directory wherever the state was pointed.
+SRC="${BRIDGE_SRC:-$(BRIDGE_STATE_DIR="" choose_state_dir)/src}"
 INSTALL_RECORD="$STATE_DIR/install.json"
 BIN_DIR="$STATE_DIR/bin"
 CONFIG="$STATE_DIR/config.env"
 RUNNER="$STATE_DIR/run.sh"
 LOG="$STATE_DIR/update.log"
 STATE_FILE="$STATE_DIR/update.state.json"
-LABEL="${BRIDGE_LABEL:-com.guitaripod.claude-bridge}"
-UNIT="${BRIDGE_UNIT:-claude-bridge.service}"
+
+# Where the service manager keeps the service of that name.
+service_file() {
+  if [ "$(uname -s)" = "Darwin" ]; then printf '%s/Library/LaunchAgents/%s.plist' "$HOME" "$1"
+  else printf '%s/.config/systemd/user/%s' "$HOME" "$1"
+  fi
+}
+
+# A service under the former name stays under it until the server moves it: in an install that
+# still lives in the former folder, and wherever such a service is what starts this install.
+keeps_former_service() {
+  [ -n "$FORMER" ] && return 0
+  local file
+  file="$(service_file "$( [ "$(uname -s)" = "Darwin" ] && printf 'com.guitaripod.%s' "$FORMER_PROGRAM" || printf '%s.service' "$FORMER_PROGRAM" )")"
+  [ -f "$file" ] && grep -qF "$RUNNER" "$file"
+}
+
+SERVICE_PROGRAM="$PROGRAM"
+keeps_former_service && SERVICE_PROGRAM="$FORMER_PROGRAM"
+LABEL="${BRIDGE_LABEL:-com.guitaripod.$SERVICE_PROGRAM}"
+UNIT="${BRIDGE_UNIT:-$SERVICE_PROGRAM.service}"
 PORT="${BRIDGE_PORT:-4098}"
 MODE="install"
 MANAGED=""
@@ -139,14 +188,32 @@ bounded() {
   return "$status"
 }
 
-BIN="$SRC/.build/release/claude-bridge"
+# The file name the program is installed under: its own, except where what starts it still asks for
+# the former one, which is an install in the former folder and a runner somebody edited.
+PROGRAM_FILE="$PROGRAM"
+BIN="$SRC/.build/release/$PROGRAM_FILE"
 DELIVERY="source"
+
+runner_is_edited() {
+  [ -f "$RUNNER" ] && [ -f "$STATE_DIR/run.sh.sha" ] &&
+    [ "$(checksum "$RUNNER")" != "$(cat "$STATE_DIR/run.sh.sha")" ]
+}
+
+choose_program_file() {
+  if [ -n "$FORMER" ]; then
+    PROGRAM_FILE="$FORMER_PROGRAM"
+  elif runner_is_edited && grep -qE "/(bin|\.build/release)/$FORMER_PROGRAM([\"' ]|\$)" "$RUNNER"; then
+    PROGRAM_FILE="$FORMER_PROGRAM"
+  fi
+}
 
 # Which of the two ways of getting a program this run will try first. A machine that already has a
 # checkout keeps building from it: its client compares that checkout with the project to know when
 # it is behind, and a prebuilt binary swapped in beside a stale checkout would show an update as
 # pending forever.
 choose_delivery() {
+  choose_program_file
+  BIN="$SRC/.build/release/$PROGRAM_FILE"
   if [ -n "$FROM_SOURCE" ]; then
     say "Building from source, as you asked; that takes 5 to 15 minutes and needs Swift and git."
   elif [ -d "$SRC/.git" ]; then
@@ -154,14 +221,14 @@ choose_delivery() {
       say "keeping the source build in $SRC — remove that folder to switch to the prebuilt program"
   else
     DELIVERY="binary"
-    BIN="$BIN_DIR/claude-bridge"
+    BIN="$BIN_DIR/$PROGRAM_FILE"
   fi
 }
 
 # Falls back to the source build, with the one sentence that says why and what it costs.
 fall_back_to_source() {
   DELIVERY="source"
-  BIN="$SRC/.build/release/claude-bridge"
+  BIN="$SRC/.build/release/$PROGRAM_FILE"
   say "Building from source instead, because $1; that takes 5 to 15 minutes and needs Swift and git."
 }
 
@@ -187,7 +254,7 @@ checksum() {
 }
 
 # Downloads the latest release for this machine and proves it: the checksum matches and the program
-# starts here. Leaves the verified program in $WORK/claude-bridge and the version in $VERSION, or
+# starts here. Leaves the verified program in $WORK/$PROGRAM and the version in $VERSION, or
 # the reason it could not in $FETCH_REASON.
 FETCH_REASON=""
 fetch_release() {
@@ -201,7 +268,7 @@ fetch_release() {
   find "$STATE_DIR" -maxdepth 1 -name '.download.*' -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
   WORK="$(mktemp -d "$STATE_DIR/.download.XXXXXX")"
 
-  say "downloading the latest claude-bridge for $platform"
+  say "downloading the latest $PROGRAM for $platform"
   download "$RELEASE_BASE/latest.txt" "$WORK/latest.txt" || status=$?
   if [ "$status" -ne 0 ]; then
     [ "$status" -eq 22 ] && FETCH_REASON="no prebuilt release has been published yet" ||
@@ -213,7 +280,7 @@ fetch_release() {
     ''|*[!0-9.]*|.*|*.) FETCH_REASON="the release list at $RELEASE_BASE is not readable"; return 1 ;;
   esac
 
-  asset="claude-bridge-$VERSION-$platform.tar.gz"
+  asset="$PROGRAM-$VERSION-$platform.tar.gz"
   download "$RELEASE_BASE/$asset" "$WORK/$asset" || status=$?
   if [ "$status" -ne 0 ]; then
     [ "$status" -eq 22 ] && FETCH_REASON="no prebuilt program has been published for $platform" ||
@@ -230,13 +297,13 @@ fetch_release() {
     return 1
   }
 
-  tar -xzf "$WORK/$asset" -C "$WORK" claude-bridge install.sh 2>/dev/null ||
-    tar -xzf "$WORK/$asset" -C "$WORK" claude-bridge 2>>"$LOG" || {
+  tar -xzf "$WORK/$asset" -C "$WORK" "$PROGRAM" install.sh 2>/dev/null ||
+    tar -xzf "$WORK/$asset" -C "$WORK" "$PROGRAM" 2>>"$LOG" || {
       FETCH_REASON="the download could not be unpacked"
       return 1
     }
-  chmod 755 "$WORK/claude-bridge"
-  [ "$(bounded 15 "$WORK/claude-bridge" --version </dev/null 2>/dev/null || true)" = "claude-bridge $VERSION" ] || {
+  chmod 755 "$WORK/$PROGRAM"
+  [ "$(bounded 15 "$WORK/$PROGRAM" --version </dev/null 2>/dev/null || true)" = "$PROGRAM $VERSION" ] || {
     FETCH_REASON="the prebuilt program does not start on this machine"
     return 1
   }
@@ -250,10 +317,10 @@ fetch_release() {
 install_release() {
   mkdir -p "$BIN_DIR"
   keep_installer
-  sign_binary "$WORK/claude-bridge"
-  touch "$WORK/claude-bridge"
-  mv -f "$WORK/claude-bridge" "$BIN_DIR/.claude-bridge.new"
-  mv -f "$BIN_DIR/.claude-bridge.new" "$BIN"
+  sign_binary "$WORK/$PROGRAM"
+  touch "$WORK/$PROGRAM"
+  mv -f "$WORK/$PROGRAM" "$BIN_DIR/.$PROGRAM_FILE.new"
+  mv -f "$BIN_DIR/.$PROGRAM_FILE.new" "$BIN"
   stamp_release
   write_install_record release
 }
@@ -377,8 +444,8 @@ build() {
     ( cd "$SRC" && swift package clean ) >>"$LOG" 2>&1 || true
     swift_release >>"$LOG" 2>&1 || fail "$(build_reason)"
   fi
-  require_starts "$(swift_release --show-bin-path)/claude-bridge"
-  sign_binary "$(swift_release --show-bin-path)/claude-bridge"
+  require_starts "$(swift_release --show-bin-path)/$PROGRAM_FILE"
+  sign_binary "$(swift_release --show-bin-path)/$PROGRAM"
   stamp_build
   write_install_record source
 }
@@ -430,13 +497,13 @@ write_config() {
   local password
   password="${BRIDGE_PASSWORD:-$(head -c 18 /dev/urandom | base64 | tr -d '/+=' | cut -c1-24)}"
   cat >"$CONFIG" <<EOF
-# claude-bridge configuration. Edit, then restart the service.
+# $PROGRAM configuration. Edit, then restart the service.
 export BRIDGE_PASSWORD="$password"
 export BRIDGE_PORT=$PORT
 # 0.0.0.0 so a phone on your tailnet can reach it; the password is what keeps it yours.
 export BRIDGE_BIND=0.0.0.0
 export BRIDGE_MODEL=sonnet
-# export BRIDGE_APNS_KEY=\$HOME/.claude-bridge/AuthKey_XXXXXXXXXX.p8
+# export BRIDGE_APNS_KEY=$OWN_DIR/AuthKey_XXXXXXXXXX.p8
 # export BRIDGE_APNS_KEY_ID=XXXXXXXXXX
 # export BRIDGE_APNS_TEAM_ID=XXXXXXXXXX
 EOF
@@ -455,7 +522,7 @@ config_value() {
 # only while it is still the file this script last wrote.
 write_runner() {
   local stamp="$STATE_DIR/run.sh.sha"
-  if [ -f "$RUNNER" ] && [ -f "$stamp" ] && [ "$(checksum "$RUNNER")" != "$(cat "$stamp")" ]; then
+  if runner_is_edited; then
     say "keeping $RUNNER — it has been edited since this script wrote it"
     return 0
   fi
@@ -480,7 +547,7 @@ install_service_linux() {
   else
     cat >"$dir/$UNIT" <<EOF
 [Unit]
-Description=claude-bridge (headless Claude Code over HTTP/SSE)
+Description=$SERVICE_PROGRAM (the server Tailscode connects to)
 After=network-online.target
 
 [Service]
@@ -730,15 +797,69 @@ print_pairing() {
   fi
 }
 
+# What the server's move wrote down about itself: a number, or with `text` a string.
+move_note() {
+  [ -f "$FORMER_DIR/move.json" ] || return 0
+  local value='\([0-9][0-9]*\)'
+  [ "${2:-}" = text ] && value='"\([^"]*\)"'
+  tr -d '\n' <"$FORMER_DIR/move.json" |
+    sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*'"$value"'.*/\1/p' || true
+}
+
+move_is_done() {
+  [ -L "$FORMER_DIR" ] && [ -f "$OWN_DIR/run.sh" ] && [ ! -f "$OWN_DIR/move.json" ] &&
+    [ ! -e "$(service_file "$( [ "$(uname -s)" = "Darwin" ] && printf '%s' "$LABEL" || printf '%s' "$UNIT" )")" ]
+}
+
+# From here on this run speaks of the install where the server's move left it.
+adopt_own_names() {
+  case "$SRC" in "$FORMER_DIR"/*) SRC="$OWN_DIR${SRC#"$FORMER_DIR"}" ;; esac
+  STATE_DIR="$OWN_DIR"
+  BIN_DIR="$STATE_DIR/bin"
+  CONFIG="$STATE_DIR/config.env"
+  RUNNER="$STATE_DIR/run.sh"
+  LOG="$STATE_DIR/update.log"
+  FORMER=""
+  LABEL="com.guitaripod.$PROGRAM"
+  UNIT="$PROGRAM.service"
+  if [ "$DELIVERY" = "binary" ]; then BIN="$BIN_DIR/$PROGRAM"; else BIN="$SRC/.build/release/$PROGRAM"; fi
+}
+
+# The service that was just started is the server under its former name, and the first thing that
+# server does is move this install to its own. This waits for the move, so that what is printed
+# next is where things are; a server that does not start one within half a minute is not going to,
+# and one that put everything back three times has given up until its next version.
+await_move() {
+  [ -n "$FORMER" ] && [ -z "$NO_SERVICE" ] || return 0
+  local waited=0 seen="" attempts reason
+  while [ "$waited" -lt 300 ]; do
+    if move_is_done; then
+      adopt_own_names
+      say "moved this install from $FORMER_DIR to $OWN_DIR; the old path stays as a link"
+      return 0
+    fi
+    [ -f "$FORMER_DIR/move.json" ] && seen="1"
+    if [ "$waited" -ge "${BRIDGE_MOVE_PATIENCE:-30}" ]; then
+      [ -n "$seen" ] || return 0
+      attempts="$(move_note attempts)"
+      [ "${attempts:-0}" -ge 3 ] && [ -z "$(move_note pid)" ] && break
+    fi
+    sleep 2
+    waited=$(( waited + 2 ))
+  done
+  reason="$(move_note reason text)"
+  say "this install keeps its former name, $FORMER_PROGRAM, for now${reason:+: $reason}. It works as before, and the next update tries again."
+}
+
 report() {
   PORT="$(config_value BRIDGE_PORT)"
   PORT="${PORT:-4098}"
   if [ -n "$NO_SERVICE" ]; then
-    printf '\nclaude-bridge is installed but not started. Start it with:  %s\n' "$RUNNER"
+    printf '\n%s is installed but not started. Start it with:  %s\n' "$PROGRAM" "$RUNNER"
   elif wait_for_health; then
-    printf '\nclaude-bridge is running.\n'
+    printf '\n%s is running.\n' "$PROGRAM"
   else
-    printf '\nclaude-bridge is installed, but it is not answering on port %s yet.\n' "$PORT"
+    printf '\n%s is installed, but it is not answering on port %s yet.\n' "$PROGRAM" "$PORT"
     add_left "Find out why the bridge did not start: $( [ "$(uname -s)" = "Darwin" ] && printf 'read %s/bridge.log' "$STATE_DIR" || printf 'run  journalctl --user -u %s' "$UNIT" )"
   fi
   print_left
@@ -760,7 +881,7 @@ if [ "$MODE" = "update" ]; then
     fetch_release || fail "$FETCH_REASON"
     phase building
     install_release
-    say "installed claude-bridge $VERSION"
+    say "installed $PROGRAM $VERSION"
   else
     require_toolchain
     fetch_source
@@ -777,7 +898,9 @@ if [ "$MODE" = "update" ]; then
     exit 0
   fi
   restart_service
-  phase succeeded "$(now)"
+  # Over an install under the former name that restart is the server starting to move the folder
+  # this would be written into.
+  phase succeeded "$(now)" 2>/dev/null || true
   exit 0
 fi
 
@@ -788,7 +911,7 @@ if [ "$DELIVERY" = "binary" ]; then
 fi
 if [ "$DELIVERY" = "binary" ]; then
   install_release
-  say "installed claude-bridge $VERSION"
+  say "installed $PROGRAM $VERSION"
 else
   require_toolchain
   fetch_source
@@ -803,4 +926,5 @@ if [ -z "$NO_SERVICE" ]; then
     install_service_linux
   fi
 fi
+await_move
 report

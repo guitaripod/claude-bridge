@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// The store on disk is what a restarted bridge comes back to, so the writer that moved off the
 /// store's actor and split each conversation into a file of its own still has to read back exactly

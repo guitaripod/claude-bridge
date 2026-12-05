@@ -982,7 +982,7 @@ actor AgentService {
     static func download(_ address: String) async -> Data? {
         guard let url = URL(string: address) else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 20)
-        request.setValue("claude-bridge", forHTTPHeaderField: "User-Agent")
+        request.setValue(ServerIdentity.program, forHTTPHeaderField: "User-Agent")
         guard let (data, response) = try? await URLSession.shared.data(for: request),
             (response as? HTTPURLResponse)?.statusCode == 200
         else { return nil }

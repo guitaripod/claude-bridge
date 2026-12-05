@@ -1,9 +1,18 @@
-# claude-bridge
+# tailscode-server
 
-Expose a [Claude Code](https://docs.anthropic.com/en/docs/claude-code) subscription as
-structured HTTP sessions that any client can drive.
+The server [Tailscode](https://github.com/guitaripod/Tailscode) connects to, one per computer.
+It exposes a [Claude Code](https://docs.anthropic.com/en/docs/claude-code) subscription, and
+opencode, Oh My Pi and any other ACP agent on the machine, as structured HTTP sessions that any
+client can drive.
 
-claude-bridge is a small Swift [Hummingbird](https://github.com/hummingbird-project/hummingbird)
+Until 1.52.0 it was called claude-bridge. A machine installed under that name moves itself the
+first time it starts after updating: `~/.claude-bridge` becomes `~/.tailscode-server` (the old
+path stays as a link), the program and the service take the new name, and the settings, the
+password, the address and every chat stay as they are. The move puts everything back if the
+server does not come up under its new name, and leaves alone a service somebody wrote
+themselves. The settings keep their `BRIDGE_` names, and "the bridge" below is this server.
+
+tailscode-server is a small Swift [Hummingbird](https://github.com/hummingbird-project/hummingbird)
 server that runs the `claude` CLI headlessly — one long-lived
 `claude -p --input-format stream-json --output-format stream-json` process per conversation, kept
 between turns so work a turn leaves running in the background outlives it — and turns
@@ -40,15 +49,15 @@ Known consumers:
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/guitaripod/claude-bridge/master/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/guitaripod/tailscode-server/master/install.sh | bash
 ```
 
-Downloads the latest release for this machine into `~/.claude-bridge/bin`, checks its SHA-256
+Downloads the latest release for this machine into `~/.tailscode-server/bin`, checks its SHA-256
 (integrity; the download itself is HTTPS from GitHub), generates a password, and registers a service that survives a reboot — `systemctl --user` on
 Linux, a launch agent on macOS. It ends by printing a pairing link and a QR code that
 [Tailscode](https://github.com/guitaripod/Tailscode) scans (see [Pairing a phone](#pairing-a-phone));
 a program too old to know `pair` gets the address, username and password plus a single
-`http://… BRIDGE_PASSWORD=…` line that Tailscode reads whole instead. Config lives in `~/.claude-bridge/config.env`; edit it and restart the service to change
+`http://… BRIDGE_PASSWORD=…` line that Tailscode reads whole instead. Config lives in `~/.tailscode-server/config.env`; edit it and restart the service to change
 the port, model, or APNs key.
 
 Before it installs anything it looks at the machine and says what it found, in plain words:
@@ -64,7 +73,7 @@ and code.
 
 If there is no prebuilt program for the machine, the download fails, or the checksum does not
 match, the installer says why in one sentence and builds from source instead (clone into
-`~/.claude-bridge/src`, `swift build`; 5 to 15 minutes), and if Swift is missing then, says where
+`~/.tailscode-server/src`, `swift build`; 5 to 15 minutes), and if Swift is missing then, says where
 to get it: <https://www.swift.org/install/>. `--from-source` asks for that build directly, and
 `--no-service` installs everything except the service. A machine that already has a source
 checkout keeps building from it.
@@ -73,13 +82,13 @@ A client that already minted a password can bake it into the one-liner, so both 
 same one without anyone retyping it (an existing config's password is never overwritten):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/guitaripod/claude-bridge/master/install.sh | BRIDGE_PASSWORD=xxx bash
+curl -fsSL https://raw.githubusercontent.com/guitaripod/tailscode-server/master/install.sh | BRIDGE_PASSWORD=xxx bash
 ```
 
 ## Updating
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/guitaripod/claude-bridge/master/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/guitaripod/tailscode-server/master/install.sh | bash
 ```
 
 Re-running the installer updates in place and keeps your config and service. It never overwrites
@@ -150,7 +159,7 @@ reached and when, so a fetch that failed can never read as "up to date".
 ## Releases and the installer
 
 `scripts/package-release.sh` builds `swift build -c release --static-swift-stdlib` and packs
-`claude-bridge-<version>-<os>-<arch>.tar.gz` with its `.sha256` into `dist/`; the version is the
+`tailscode-server-<version>-<os>-<arch>.tar.gz` with its `.sha256` into `dist/`; the version is the
 newest numbered heading of `CHANGELOG.md`, which must equal `BridgeVersion.fallback` (a test checks
 it) and what the binary prints for `--version`. `.github/workflows/release.yml` runs it on a pushed
 `X.Y.Z` tag for linux-x86_64 and linux-aarch64 inside `swift:6.4.1-jammy` (glibc 2.35, so the
@@ -170,17 +179,23 @@ that holds no `swift` and no `git`. `scripts/fake-release-server.py` is the rele
 tests use (ETag, request log); the tests install from it into temporary homes and run whole
 updates against it.
 
+The move of an install from its former name is also run for real, from the 1.51.0 release to a
+`dist/` packed here, on a service manager that is not a stand-in: `scripts/test-rename.sh` on
+systemd in a rootless podman container, and `scripts/test-rename-mac.sh user@host` on launchd on
+a throwaway Mac reached over ssh. `--takes-it-back` gives either a server that cannot start under
+the new name and checks that the machine ends where it began.
+
 The bridge depends on CodingAgentKit's `PairingKit` product for the link format and the QR
 encoder. `Package.swift` takes a sibling working copy (`../CodingAgentKit`) when there is one and
-the published tag (`Kit.version`) otherwise; `CLAUDE_BRIDGE_KIT_REMOTE=1` forces the tag, which a
+the published tag (`Kit.version`) otherwise; `TAILSCODE_SERVER_KIT_REMOTE=1` forces the tag, which a
 release build should set.
 
 ## Pairing a phone
 
 ```sh
-claude-bridge pair                 # the link, a QR code, how to show it again
-claude-bridge pair --link-only     # just the link, for scripts
-claude-bridge pair --json          # everything, machine-readable
+tailscode-server pair                 # the link, a QR code, how to show it again
+tailscode-server pair --link-only     # just the link, for scripts
+tailscode-server pair --json          # everything, machine-readable
 ```
 
 prints the `tailscode://connect?v=1&host=…&port=…&agent=claude&name=…[&key=…]` link the Tailscode
@@ -206,11 +221,11 @@ The installer ends by running exactly this.
 ## Running it by hand
 
 ```sh
-git clone https://github.com/guitaripod/claude-bridge
-cd claude-bridge
+git clone https://github.com/guitaripod/tailscode-server
+cd tailscode-server
 swift build -c release
 
-BRIDGE_PASSWORD=change-me .build/release/claude-bridge
+BRIDGE_PASSWORD=change-me .build/release/tailscode-server
 ```
 
 The server listens on `127.0.0.1:4098` by default. Try it:
@@ -330,11 +345,11 @@ copy when the path is gone.
 
 Besides Claude Code the bridge hosts any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) — Hermes, Google Antigravity, DeepSeek Harness, Gemini CLI, Codex, goose, Kimi CLI, Qwen Code, GitHub Copilot and the rest of the [ACP registry](https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json) — on the same port, behind the same door, in the same session list. Nothing else is installed or paired.
 
-- An agent is **found** when its own command is on the machine's PATH (the person's copy, signed in the way they signed it in), **available** when npx or uvx can run it without installing (Hermes through `uvx --from 'hermes-agent[acp]' hermes acp`, DeepSeek Harness, which the registry does not carry, through `npx @deepseek-ai/dsh --profile acp`), **installed** when this bridge downloaded it (a registry archive checked against the registry's sha256, or an agent's own newest GitHub release checked against the digest GitHub publishes for it, unpacked under `~/.claude-bridge/agents/<id>/`), or **custom**. A found agent is listed, never started, until someone adds it. An install belongs to the machine, not to the request that asked for it: a download that outlasts the asking device carries on, and asking again waits for the same one.
+- An agent is **found** when its own command is on the machine's PATH (the person's copy, signed in the way they signed it in), **available** when npx or uvx can run it without installing (Hermes through `uvx --from 'hermes-agent[acp]' hermes acp`, DeepSeek Harness, which the registry does not carry, through `npx @deepseek-ai/dsh --profile acp`), **installed** when this bridge downloaded it (a registry archive checked against the registry's sha256, or an agent's own newest GitHub release checked against the digest GitHub publishes for it, unpacked under `~/.tailscode-server/agents/<id>/`), or **custom**. A found agent is listed, never started, until someone adds it. An install belongs to the machine, not to the request that asked for it: a download that outlasts the asking device carries on, and asking again waits for the same one.
 - **Antigravity** is Google's CLI running its own ACP server (`agy acp`, from 1.5.0): the `agy` on PATH when there is one and it is new enough (an older copy is passed over), otherwise the CLI's newest release from `google-antigravity/antigravity-cli`, which adding it downloads. It signs in with a Google account through its paste-a-code terminal sign-in, or with a Gemini API key the bridge chooses `gemini-api-key` for; its models carry the thinking levels each one takes; its checklist of steps is the task board, a question it asks is an `AskUserQuestion` card the turn ends on, a command's output is what the command printed, and a request its model refused fails the turn with the service's own message.
-- **Ready means it answered.** Adding an agent, and every change to its brain, key or sign-in, opens a real session in it and closes it again (`~/.claude-bridge/agents/probe`); what that proof found is the agent's state until the next one, and an added agent is proved again once a day. A failure is classified from the agent's own words into `needsBrain`, `needsKey` or `needsSignIn`, and kept as `failure` otherwise.
+- **Ready means it answered.** Adding an agent, and every change to its brain, key or sign-in, opens a real session in it and closes it again (`~/.tailscode-server/agents/probe`); what that proof found is the agent's state until the next one, and an added agent is proved again once a day. A failure is classified from the agent's own words into `needsBrain`, `needsKey` or `needsSignIn`, and kept as `failure` otherwise.
 - **A brain.** Hermes with no model of its own is given one the way its own wizard would (`hermes config set model.provider custom`, `model.base_url`, `model.default`): any OpenAI-compatible server on the machine (ollama, llama-swap, LM Studio, vLLM, SGLang on their usual ports, more in `BRIDGE_BRAINS`), or a provider key. A llama-swap that marks agent models (`meta.llamaswap.agent`) offers those alone, by their own names.
-- **Keys** are kept one file per agent, `~/.claude-bridge/agents/<id>.env`, mode 0600, handed to the agent as environment variables when it starts and never sent back — a listing says only whether each is set, and `alternative: true` on a key says the agent's own sign-in is the usual way in. A key that answers one of the agent's sign-in methods signs the agent in with it whenever the agent asks, with nobody there.
+- **Keys** are kept one file per agent, `~/.tailscode-server/agents/<id>.env`, mode 0600, handed to the agent as environment variables when it starts and never sent back — a listing says only whether each is set, and `alternative: true` on a key says the agent's own sign-in is the usual way in. A key that answers one of the agent's sign-in methods signs the agent in with it whenever the agent asks, with nobody there.
 - **Sign-in** runs the agent's own terminal method (`authMethods` of type `terminal`, which the bridge tells every agent it can run) on a pseudo-terminal, as the agent's usual command with the method's arguments after it, and relays what it prints — lines, links, one-time codes — to whoever asked, and what they type back; a line that is one long link is said as its site, the link itself travelling whole in `links`. An agent-run method is `authenticate` over ACP with its stderr relayed. Exit 0 proves the agent again. An agent a conversation finds signed out reads `needsSignIn` from then on, its models leave `/agents/models`, and the turn says where to sign in.
 - **The agent's own conversations.** An agent keeps conversations the bridge never started: every chat somebody had with opencode or Oh My Pi in a terminal or another app. An app that sends `X-Client-Features: agent-sessions` is shown them in `GET /sessions` and on `/stream` beside the bridge's own, each under the id its agent gave it and marked `imported: true`; an app that does not send it sees none of this and is answered exactly as before (the stream writes an `event: skip` frame with the same `seq` in place of a row it leaves out, so nothing reads as a gap). opencode and any other ACP agent that offers `session/list` and `session/load` are asked over ACP (`AcpLibrary`), through one process of the agent that is started while such an app is looking and let go when none is. Oh My Pi is read from the transcripts it writes (`OmpLibrary`, under `~/.omp/agent/sessions` or wherever `PI_CODING_AGENT_DIR` / `PI_CONFIG_DIR` put them), because its ACP replay signs a transcript every time one is opened, names each message afresh on every reading, dates nothing and leaves out what was said before a compaction: read from the file, a chat keeps its own message ids, times, models, costs and compaction seams, is dated by when it last moved and never by the file's date, is named by what was first said in it, and a conversation Oh My Pi moved to a new file is one chat under the id it was first known by. Opening such a chat reads its history; sending into it picks the agent's own session back up, so the terminal and the app carry on one conversation; a turn somebody took elsewhere is added to the bridge's copy the next time the chat is read; a fork branches the agent's own session where the agent can (`session/fork`); and deleting deletes the agent's copy where the agent can (`session/delete`) and hides it here where it cannot. A chat an ACP agent left unnamed is named by what was first said in it once it has been opened (`agent-titles.json`).
 - **Oh My Pi** is hosted as its own ACP server (`omp acp`) when `omp` is on the machine's PATH.
@@ -369,7 +384,7 @@ Besides Claude Code the bridge hosts any agent that speaks the [Agent Client Pro
 
 ## Schedules
 
-The machine keeps the clock: a schedule lives here, in `~/.claude-bridge/schedules.json`, and asks whether or not any app is open. Rules are the ones people say — `{"kind": "once", "at"}`, `{"kind": "daily", "hour", "minute"}`, `"weekdays"`, `{"kind": "weekly", "weekday" (1 = Sunday), …}`, `{"kind": "hours", "every", "hour", "minute"}` — read in the `timeZone` of the device that made it. A due schedule is sent through the store's own road (so it queues behind a live turn rather than racing it) into its one conversation (`thread: "continue"`, the default) or a new one (`"fresh"`), with its model and level, an ACP agent's included. With `quiet` on (the default for a repeat) a run after the first is told, in what the agent is handed and never in the stored message, to answer exactly `NOTHING NEW` when nothing changed; such a run's answer becomes "Nothing new since the last check.", the conversation is marked read on this machine's clock and nothing is pushed. A failure always speaks. A machine that was off asks once for what it owed if the latest missed time is within 12 hours (`caughtUp`, with `missed` counting the times it slept through) and otherwise records `missed` with `failure: "off"`; a run still going when the next is due records that one `missed` with `failure: "busy"`. At most 50 schedules; a one-off that ran is kept three days.
+The machine keeps the clock: a schedule lives here, in `~/.tailscode-server/schedules.json`, and asks whether or not any app is open. Rules are the ones people say — `{"kind": "once", "at"}`, `{"kind": "daily", "hour", "minute"}`, `"weekdays"`, `{"kind": "weekly", "weekday" (1 = Sunday), …}`, `{"kind": "hours", "every", "hour", "minute"}` — read in the `timeZone` of the device that made it. A due schedule is sent through the store's own road (so it queues behind a live turn rather than racing it) into its one conversation (`thread: "continue"`, the default) or a new one (`"fresh"`), with its model and level, an ACP agent's included. With `quiet` on (the default for a repeat) a run after the first is told, in what the agent is handed and never in the stored message, to answer exactly `NOTHING NEW` when nothing changed; such a run's answer becomes "Nothing new since the last check.", the conversation is marked read on this machine's clock and nothing is pushed. A failure always speaks. A machine that was off asks once for what it owed if the latest missed time is within 12 hours (`caughtUp`, with `missed` counting the times it slept through) and otherwise records `missed` with `failure: "off"`; a run still going when the next is due records that one `missed` with `failure: "busy"`. At most 50 schedules; a one-off that ran is kept three days.
 
 | Method | Path | Body | Response |
 |---|---|---|---|
@@ -666,11 +681,11 @@ Everything is environment variables. Empty values fall back to the default.
 | `BRIDGE_LAUNCH_TIMEOUT` | `300` | Seconds a process that has never written a line gets before its launch is called failed |
 | `BRIDGE_TURN_SILENCE_TTL` | `7200` | Seconds an open turn may go without a line from its process before it is ended |
 | `BRIDGE_STALL_WINDOW` | `600` | Seconds a background shell past its budget must show no CPU and no output before it is ended; `0` leaves it to the person |
-| `BRIDGE_STORE` | `~/.claude-bridge/sessions.json` | Session persistence. From 1.19 this file is an index of every conversation without its messages; each conversation's messages live in `conversations/<id>.json` beside it |
+| `BRIDGE_STORE` | `~/.tailscode-server/sessions.json` | Session persistence. From 1.19 this file is an index of every conversation without its messages; each conversation's messages live in `conversations/<id>.json` beside it |
 | `BRIDGE_PROJECTS` | `~/.claude/projects` | Claude Code CLI transcript root scanned for discoverable sessions |
 | `BRIDGE_RELEASE_BASE` | the project's `releases/latest/download` | Installer only: where `latest.txt`, the archives and `CHANGELOG-<version>.md` are served from. A prebuilt install records the one it used in `install.json` and the bridge reads it from there |
-| `BRIDGE_SRC` | `~/.claude-bridge/src` | The checkout self-update operates on (set by the installer's generated runner) |
-| `BRIDGE_STATE_DIR` | `~/.claude-bridge` | Where the running binary's build stamp (`build.json`) is read from; update state always lives in `BRIDGE_STORE`'s directory |
+| `BRIDGE_SRC` | `~/.tailscode-server/src` | The checkout self-update operates on (set by the installer's generated runner) |
+| `BRIDGE_STATE_DIR` | `~/.tailscode-server` | Where the running binary's build stamp (`build.json`) is read from; update state always lives in `BRIDGE_STORE`'s directory |
 | `BRIDGE_APNS_KEY` | empty | Path to an APNs `.p8` auth key. Set all four `BRIDGE_APNS_*` values to enable Live Activity and turn-end pushes; leave them empty and the bridge simply never pushes |
 | `BRIDGE_APNS_KEY_ID` | empty | Key id of that `.p8` |
 | `BRIDGE_APNS_TEAM_ID` | empty | Apple developer team id |
@@ -714,19 +729,19 @@ over plain HTTP is not a sufficient boundary for something that executes shell c
 
 ## Running as a service (systemd)
 
-See [examples/claude-bridge.service](examples/claude-bridge.service) for a systemd user unit.
+See [examples/tailscode-server.service](examples/tailscode-server.service) for a systemd user unit.
 
 ```sh
 mkdir -p ~/.config/systemd/user
-cp examples/claude-bridge.service ~/.config/systemd/user/
+cp examples/tailscode-server.service ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now claude-bridge
+systemctl --user enable --now tailscode-server
 loginctl enable-linger "$USER"
 ```
 
 `enable-linger` keeps the user service running across reboots without a login session. On
 macOS, use a `launchd` LaunchAgent with the same environment variables instead. (The installer
-does all of this for you, pointing the unit at a generated `~/.claude-bridge/run.sh` that
+does all of this for you, pointing the unit at a generated `~/.tailscode-server/run.sh` that
 sources `config.env`.)
 
 ## License

@@ -4,7 +4,7 @@
 # after its headers, the way a phone on a cellular network sends one, then fails unless the bridge
 # answered and is still running.
 #
-#   scripts/smoke-release.sh dist/claude-bridge-<version>-<os>-<arch>.tar.gz
+#   scripts/smoke-release.sh dist/tailscode-server-<version>-<os>-<arch>.tar.gz
 #
 # A binary built by Xcode 26.x (Swift 6.3) dies in swift_task_dealloc the moment a handler waits
 # for a body that has not arrived yet (swiftlang/swift#84793), which every bridge from 1.18.0 to
@@ -27,19 +27,19 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mkdir -p "$WORK/bin" "$WORK/home/.claude-bridge" "$WORK/home/.claude/projects" "$WORK/work"
+mkdir -p "$WORK/bin" "$WORK/home/.tailscode-server" "$WORK/home/.claude/projects" "$WORK/work"
 tar -xzf "$TARBALL" -C "$WORK/bin"
-[ -x "$WORK/bin/claude-bridge" ] || die "no claude-bridge in $TARBALL"
+[ -x "$WORK/bin/tailscode-server" ] || die "no tailscode-server in $TARBALL"
 
 PORT=$((40000 + RANDOM % 20000))
 PASSWORD="smoke"
 AUTH="$(printf 'claude:%s' "$PASSWORD" | base64 | tr -d '\n')"
 BODY='{"smoke":true}'
 
-env -i PATH=/usr/bin:/bin HOME="$WORK/home" BRIDGE_STATE_DIR="$WORK/home/.claude-bridge" \
+env -i PATH=/usr/bin:/bin HOME="$WORK/home" BRIDGE_STATE_DIR="$WORK/home/.tailscode-server" \
   BRIDGE_PORT="$PORT" BRIDGE_BIND=127.0.0.1 BRIDGE_PASSWORD="$PASSWORD" BRIDGE_WORKDIR="$WORK/work" \
   BRIDGE_CLAUDE=/usr/bin/false BRIDGE_TAILSCALE=/usr/bin/false \
-  "$WORK/bin/claude-bridge" >"$WORK/bridge.log" 2>&1 &
+  "$WORK/bin/tailscode-server" >"$WORK/bridge.log" 2>&1 &
 PID=$!
 
 alive() { kill -0 "$PID" 2>/dev/null; }

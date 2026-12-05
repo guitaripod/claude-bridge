@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A sessions directory the way Oh My Pi lays one out: a folder a project, a transcript a chat.
 private struct OmpShelf {

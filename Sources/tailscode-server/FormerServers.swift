@@ -141,24 +141,7 @@ struct FormerServerDesk: Sendable {
     func setting(_ key: String, of server: FormerServer) -> String? {
         let path = "\(home)/\(server.passwordFile)"
         guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
-        return Self.value(of: key, in: text)
-    }
-
-    /// One setting of an environment file, as a shell would read it: an `export` in front and
-    /// quotes around the value are not part of it. The last line that sets it wins.
-    static func value(of key: String, in text: String) -> String? {
-        var found: String?
-        for line in text.split(whereSeparator: \.isNewline) {
-            var rest = line.trimmingCharacters(in: .whitespaces)
-            if rest.hasPrefix("export ") { rest = String(rest.dropFirst(7)).trimmingCharacters(in: .whitespaces) }
-            guard rest.hasPrefix("\(key)=") else { continue }
-            var value = String(rest.dropFirst(key.count + 1))
-            for quote in ["\"", "'"] where value.count >= 2 && value.hasPrefix(quote) && value.hasSuffix(quote) {
-                value = String(value.dropFirst().dropLast())
-            }
-            found = value
-        }
-        return found?.isEmpty == false ? found : nil
+        return EnvironmentFile.value(of: key, in: text)
     }
 
     private func names(of server: FormerServer) -> [String] {
@@ -203,6 +186,26 @@ struct FormerServerDesk: Sendable {
 
     private func said(_ executable: String, _ arguments: [String]) -> String {
         run(executable, arguments).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// A file of settings a shell reads before it starts a server.
+enum EnvironmentFile {
+    /// One setting, as a shell would read it: an `export` in front and quotes around the value
+    /// are not part of it. The last line that sets it wins.
+    static func value(of key: String, in text: String) -> String? {
+        var found: String?
+        for line in text.split(whereSeparator: \.isNewline) {
+            var rest = line.trimmingCharacters(in: .whitespaces)
+            if rest.hasPrefix("export ") { rest = String(rest.dropFirst(7)).trimmingCharacters(in: .whitespaces) }
+            guard rest.hasPrefix("\(key)=") else { continue }
+            var value = String(rest.dropFirst(key.count + 1))
+            for quote in ["\"", "'"] where value.count >= 2 && value.hasPrefix(quote) && value.hasSuffix(quote) {
+                value = String(value.dropFirst().dropLast())
+            }
+            found = value
+        }
+        return found?.isEmpty == false ? found : nil
     }
 }
 

@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// Every push the pusher handed APNs, in the order it handed them.
 private actor Recorder: LiveActivityTransport {

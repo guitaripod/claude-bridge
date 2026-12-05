@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A session that delegated to an agent used to read as live for three minutes after the agent
 /// reported back, because liveness was the sidecar's mtime and nothing else. The parent is told in

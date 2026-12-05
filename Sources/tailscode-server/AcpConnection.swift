@@ -307,7 +307,7 @@ actor AcpConnection {
                 "protocolVersion": 1,
                 "clientCapabilities": capabilities,
                 "clientInfo": [
-                    "name": "claude-bridge", "title": "Tailscode",
+                    "name": ServerIdentity.program, "title": "Tailscode",
                     "version": BridgeVersion.running?.version ?? "dev",
                 ],
             ], timeout: Self.greetTimeout)

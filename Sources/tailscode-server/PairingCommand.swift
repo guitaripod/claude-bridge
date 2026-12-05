@@ -1,7 +1,7 @@
 import Foundation
 import PairingKit
 
-/// `claude-bridge pair`: the link and code the Tailscode apps scan to find this bridge.
+/// `tailscode-server pair`: the link and code the Tailscode apps scan to find this bridge.
 enum PairingCommand {
     struct Outcome: Equatable {
         var status: Int32
@@ -9,7 +9,7 @@ enum PairingCommand {
         var stderr = ""
     }
 
-    static let program = "claude-bridge"
+    static let program = ServerIdentity.program
     static let defaultPort = 4098
 
     static func isRequest(_ arguments: [String]) -> Bool {
@@ -27,7 +27,7 @@ enum PairingCommand {
 
     static func settings(_ context: PairingContext) -> Settings {
         let directory = context.environment["BRIDGE_STATE_DIR"].flatMap { $0.isEmpty ? nil : $0 }
-            ?? "\(context.home)/.claude-bridge"
+            ?? ServerIdentity.homeFolder(home: context.home)
         let file = PairingConfigFile.values(at: "\(directory)/config.env")
         return Settings(
             port: context.value("BRIDGE_PORT", file: file).flatMap { Int($0) } ?? defaultPort,

@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A WebM or an Ogg asked for by an Apple player is converted once into a copy it can read, and a
 /// conversation's note is written for the app that started it.

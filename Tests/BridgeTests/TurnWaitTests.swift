@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// `/sessions/:id/wait` is built from one pure rule (``TurnWaitResolution``) plus a wire shape
 /// that tolerates the heartbeat newlines it is written after; these tests cover both without

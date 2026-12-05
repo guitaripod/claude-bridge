@@ -1625,7 +1625,7 @@ actor SessionStore {
     }
 
     static func stallReason(_ shell: ClaudeProcess.StalledShell) -> String {
-        "[claude-bridge] Ended this command: it ran \(Self.clock(shell.ranFor)) — past the "
+        "[\(ServerIdentity.program)] Ended this command: it ran \(Self.clock(shell.ranFor)) — past the "
             + "\(Self.clock(shell.budget)) it was given — and spent no CPU time and wrote no output "
             + "for \(Self.clock(shell.silentFor)), so it was blocked (most often on stdin, when a "
             + "command that reads input is run with no file). Do not run it again as it was; if "
@@ -1633,7 +1633,7 @@ actor SessionStore {
     }
 
     static let stopReason =
-        "[claude-bridge] Ended this command: a person stopped the chat's background work from the app."
+        "[\(ServerIdentity.program)] Ended this command: a person stopped the chat's background work from the app."
 
     static func stallNotice(_ shells: [ClaudeProcess.StalledShell]) -> String {
         let lines = shells.map { shell -> String in

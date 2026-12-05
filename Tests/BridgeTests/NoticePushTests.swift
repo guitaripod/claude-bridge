@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 @Suite("A turn-end push carries a structured notice")
 struct NoticePushTests {

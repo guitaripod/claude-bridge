@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// Which lines from a conversation's process start a turn the CLI began by itself. A background
 /// agent goes on speaking on the parent's stdout after the parent's turn has closed; those lines

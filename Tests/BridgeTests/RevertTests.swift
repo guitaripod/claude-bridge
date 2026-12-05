@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// An agent's own record of one conversation, scripted: what it holds of the person's messages,
 /// what it does when asked to wind back, and everything it was asked.

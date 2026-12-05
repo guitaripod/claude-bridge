@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// The harness writes the end of background work as a line of its own and starts a turn on it. For
 /// a long time that line reached every client as a prompt, so a conversation's history read as if

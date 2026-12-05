@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// The harness reports the end of background work in its own line, minutes after the call that
 /// started it already answered. That line is rendered down to one sentence for the reader — and for

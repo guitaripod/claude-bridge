@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// The hub's one promise: every observable change has a position, and a client holding a cursor
 /// either replays exactly what it missed or is told the window is gone. No third outcome.

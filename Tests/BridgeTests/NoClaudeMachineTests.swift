@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A machine as the bridge finds it at start: with or without Claude Code, and with whichever
 /// agents somebody added, each as its last proof left it.

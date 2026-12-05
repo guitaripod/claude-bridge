@@ -2,7 +2,7 @@
 #
 # Runs install.sh offline against a fake release served from this machine, with a throwaway HOME
 # and a PATH that holds no swift and no git, and checks what a stranger's install would leave
-# behind. Nothing here touches the real ~/.claude-bridge, a real service manager or the network:
+# behind. Nothing here touches the real ~/.tailscode-server, a real service manager or the network:
 # systemctl, launchctl and loginctl on the PATH are recording stand-ins.
 #
 #   scripts/test-install.sh
@@ -61,12 +61,12 @@ BASH_BIN="$(command -v bash)"
 check "the test PATH holds neither swift nor git" \
   bash -c "! PATH='$TOOLS' command -v swift && ! PATH='$TOOLS' command -v git"
 
-FAKE="$TMP/fake/claude-bridge"
+FAKE="$TMP/fake/tailscode-server"
 mkdir -p "$TMP/fake"
 cat >"$FAKE" <<'FAKE_EOF'
 #!/bin/sh
 case "${1:-}" in
-  --version) echo "claude-bridge 9.9.9" ;;
+  --version) echo "${0##*/} 9.9.9" ;;
   pair)
     echo "$*" >"$BRIDGE_STATE_DIR/pair-args"
     if [ -f "$BRIDGE_STATE_DIR/pair-ok" ]; then echo "PAIRING-LINK tailscode://connect?v=1&fake=1"; exit 0; fi
@@ -97,14 +97,19 @@ cat >"$CHANGELOG_FILE" <<'CHANGELOG_EOF'
 - The thing before.
 CHANGELOG_EOF
 "$ROOT/scripts/package-release.sh" --binary "$FAKE" --version 9.9.9 --changelog "$CHANGELOG_FILE" --out "$WWW/good" >"$TMP/package.log" 2>&1
-ASSET="claude-bridge-9.9.9-$PLATFORM.tar.gz"
+ASSET="tailscode-server-9.9.9-$PLATFORM.tar.gz"
 printf '9.9.9\n' >"$WWW/good/latest.txt"
 printf 'ok\n' >"$WWW/health"
 
 check "the package script names the archive and its checksum" \
   test -f "$WWW/good/$ASSET" -a -f "$WWW/good/$ASSET.sha256"
 check "the archive holds the program, the license and the installer, flat" \
-  test "$(tar -tzf "$WWW/good/$ASSET" | LC_ALL=C sort | tr '\n' ' ')" = "LICENSE claude-bridge install.sh "
+  test "$(tar -tzf "$WWW/good/$ASSET" | LC_ALL=C sort | tr '\n' ' ')" = "LICENSE install.sh tailscode-server "
+FORMER_ASSET="claude-bridge-9.9.9-$PLATFORM.tar.gz"
+check "the same program is packed under its former name, with the same installer and its own checksum" \
+  bash -c "test \"\$(tar -tzf '$WWW/good/$FORMER_ASSET' | LC_ALL=C sort | tr '\n' ' ')\" = 'LICENSE claude-bridge install.sh ' && tar -xzOf '$WWW/good/$FORMER_ASSET' install.sh | cmp -s - '$ROOT/install.sh' && cd '$WWW/good' && sha256sum -c '$FORMER_ASSET.sha256' >/dev/null"
+check "packed under its former name the program answers to it" \
+  bash -c "mkdir -p '$TMP/former-check' && tar -xzf '$WWW/good/$FORMER_ASSET' -C '$TMP/former-check' && test \"\$('$TMP/former-check/claude-bridge' --version)\" = 'claude-bridge 9.9.9'"
 check "the installer in the archive is this one" \
   bash -c "tar -xzOf '$WWW/good/$ASSET' install.sh | cmp -s - '$ROOT/install.sh'"
 check "the changelog asset starts at its own release and drops what is not released" \
@@ -121,23 +126,23 @@ printf '%064d  %s\n' 0 "$ASSET" >"$WWW/badsum/$ASSET.sha256"
 cp "$WWW/good/latest.txt" "$WWW/noasset/"
 BARE="$TMP/bare"
 mkdir -p "$BARE"
-cp "$FAKE" "$BARE/claude-bridge"
-tar -czf "$WWW/bare/$ASSET" -C "$BARE" claude-bridge
+cp "$FAKE" "$BARE/tailscode-server"
+tar -czf "$WWW/bare/$ASSET" -C "$BARE" tailscode-server
 printf '%s  %s\n' "$(sha256sum "$WWW/bare/$ASSET" | cut -d' ' -f1)" "$ASSET" >"$WWW/bare/$ASSET.sha256"
 cp "$WWW/good/latest.txt" "$WWW/bare/"
 BADSCRIPT="$TMP/badscript"
 mkdir -p "$BADSCRIPT"
-cp "$FAKE" "$BADSCRIPT/claude-bridge"
+cp "$FAKE" "$BADSCRIPT/tailscode-server"
 printf 'if then fi (\n' >"$BADSCRIPT/install.sh"
-tar -czf "$WWW/badscript/$ASSET" -C "$BADSCRIPT" claude-bridge install.sh
+tar -czf "$WWW/badscript/$ASSET" -C "$BADSCRIPT" tailscode-server install.sh
 printf '%s  %s\n' "$(sha256sum "$WWW/badscript/$ASSET" | cut -d' ' -f1)" "$ASSET" >"$WWW/badscript/$ASSET.sha256"
 cp "$WWW/good/latest.txt" "$WWW/badscript/"
 cp "$WWW/good/latest.txt" "$WWW/nostart/"
 BROKEN="$TMP/broken"
 mkdir -p "$BROKEN"
-printf '#!/bin/sh\nexit 3\n' >"$BROKEN/claude-bridge"
-chmod 755 "$BROKEN/claude-bridge"
-tar -czf "$WWW/nostart/$ASSET" -C "$BROKEN" claude-bridge
+printf '#!/bin/sh\nexit 3\n' >"$BROKEN/tailscode-server"
+chmod 755 "$BROKEN/tailscode-server"
+tar -czf "$WWW/nostart/$ASSET" -C "$BROKEN" tailscode-server
 printf '%s  %s\n' "$(sha256sum "$WWW/nostart/$ASSET" | cut -d' ' -f1)" "$ASSET" >"$WWW/nostart/$ASSET.sha256"
 
 python3 -u -m http.server 0 --bind 127.0.0.1 --directory "$WWW" >"$TMP/server.log" 2>&1 &
@@ -187,8 +192,9 @@ install() {
   local base="$SERVER/good"
   case "${BASE:-}" in "") ;; *) base="$BASE" ;; esac
   local environment=(env -i HOME="$HOME_DIR" USER=tester PATH="$SHIMS:$TOOLS"
-    BRIDGE_STATE_DIR="$STATE" BRIDGE_PORT="${PORT:-$SERVER_PORT}"
+    BRIDGE_PORT="${PORT:-$SERVER_PORT}" BRIDGE_MOVE_PATIENCE=2
     BRIDGE_HEALTH_ATTEMPTS=2 BRIDGE_TAILSCALE="$TMP/no-tailscale" ${ENV_EXTRA:-})
+  [ -n "${HOME_STATE:-}" ] || environment+=(BRIDGE_STATE_DIR="$STATE")
   [ "${BASE:-}" = "-" ] || environment+=(BRIDGE_RELEASE_BASE="$base")
   if [ -n "${PIPED:-}" ]; then
     OUT="$(cat "$ROOT/install.sh" | "${environment[@]}" "$BASH_BIN" -s -- "$@" 2>&1)" && RC=0 || RC=$?
@@ -213,14 +219,14 @@ stat_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"; }
 
 fresh_home
 BASE="" PORT="" ENV_EXTRA="BRIDGE_PASSWORD=sekret123" install --no-service
-expect_has "$OUT" "downloading the latest claude-bridge for $PLATFORM" "binary install: says what it is downloading"
+expect_has "$OUT" "downloading the latest tailscode-server for $PLATFORM" "binary install: says what it is downloading"
 check "binary install: succeeds without swift or git" test "$RC" -eq 0
-check "binary install: the program lands in the state dir's bin" test -x "$STATE/bin/claude-bridge"
+check "binary install: the program lands in the state dir's bin" test -x "$STATE/bin/tailscode-server"
 check "binary install: the installed program runs" \
-  test "$("$STATE/bin/claude-bridge" --version)" = "claude-bridge 9.9.9"
-check "binary install: no checkout is made" test ! -e "$HOME_DIR/.claude-bridge/src" -a ! -e "$STATE/src"
+  test "$("$STATE/bin/tailscode-server" --version)" = "tailscode-server 9.9.9"
+check "binary install: no checkout is made" test ! -e "$HOME_DIR/.tailscode-server/src" -a ! -e "$STATE/src" -a ! -e "$HOME_DIR/.claude-bridge"
 check "binary install: the program is stamped as arriving now, not as built in 2001" \
-  test "$(( $(date +%s) - $(stat_mtime "$STATE/bin/claude-bridge") ))" -lt 300
+  test "$(( $(date +%s) - $(stat_mtime "$STATE/bin/tailscode-server") ))" -lt 300
 check "binary install: no download leftovers" test -z "$(find "$STATE" -maxdepth 1 -name '.download.*')"
 check "binary install: config holds the injected password" \
   grep -Fxq 'export BRIDGE_PASSWORD="sekret123"' "$STATE/config.env"
@@ -228,12 +234,12 @@ check "binary install: config holds the port and bind" \
   bash -c "grep -Fxq 'export BRIDGE_PORT=$SERVER_PORT' '$STATE/config.env' && grep -Fxq 'export BRIDGE_BIND=0.0.0.0' '$STATE/config.env'"
 check "binary install: config is private" test "$(stat -c %a "$STATE/config.env" 2>/dev/null || stat -f %Lp "$STATE/config.env")" = 600
 check "binary install: runner execs the installed program with the state dir" \
-  bash -c "grep -Fxq 'exec \"$STATE/bin/claude-bridge\"' '$STATE/run.sh' && grep -Fxq 'export BRIDGE_STATE_DIR=\"$STATE\"' '$STATE/run.sh' && grep -Fq '. \"$STATE/config.env\"' '$STATE/run.sh' && test -x '$STATE/run.sh' && test -f '$STATE/run.sh.sha'"
+  bash -c "grep -Fxq 'exec \"$STATE/bin/tailscode-server\"' '$STATE/run.sh' && grep -Fxq 'export BRIDGE_STATE_DIR=\"$STATE\"' '$STATE/run.sh' && grep -Fq '. \"$STATE/config.env\"' '$STATE/run.sh' && test -x '$STATE/run.sh' && test -f '$STATE/run.sh.sha'"
 check "binary install: build stamp names the version and a time the bridge can parse" \
   bash -c "test \"\$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d[\"version\"])' '$STATE/build.json')\" = 9.9.9 && grep -Eq '\"builtAt\":\"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z\"' '$STATE/build.json'"
 check "binary install: no phase file outside an update" test ! -e "$STATE/update.state.json"
 check "binary install: records that it came from a release, and from where" \
-  test "$(json_field "$STATE/install.json" mode)" = release -a "$(json_field "$STATE/install.json" base)" = "$SERVER/good" -a "$(json_field "$STATE/install.json" repo)" = https://github.com/guitaripod/claude-bridge
+  test "$(json_field "$STATE/install.json" mode)" = release -a "$(json_field "$STATE/install.json" base)" = "$SERVER/good" -a "$(json_field "$STATE/install.json" repo)" = https://github.com/guitaripod/tailscode-server
 check "binary install: keeps the installer that came in the archive" \
   bash -c "cmp -s '$STATE/install.sh' '$ROOT/install.sh' && test -x '$STATE/install.sh'"
 check "binary install: keeps that installer's checksum beside it" \
@@ -246,7 +252,7 @@ expect_has "$OUT" "Install an agent on this computer: Claude Code" "ending: a co
 expect_has "$OUT" "opencode (https://opencode.ai) or Oh My Pi" "ending: and every agent the bridge hosts is named"
 expect_has "$OUT" "What is left to do" "ending: lists what is left"
 expect_has "$OUT" "https://tailscale.com/download" "ending: says where to get Tailscale"
-expect_has "$OUT" "Then run  $STATE/bin/claude-bridge pair  to show the code your phone scans." "ending: says how to get the code once Tailscale is up"
+expect_has "$OUT" "Then run  $STATE/bin/tailscode-server pair  to show the code your phone scans." "ending: says how to get the code once Tailscale is up"
 expect_has "$OUT" "installed but not started" "ending: says it did not start a service"
 expect_has "$OUT" "Password  sekret123" "ending: prints the password when the program cannot pair"
 expect_has "$OUT" "BRIDGE_PASSWORD=sekret123" "ending: prints the one line the app takes"
@@ -255,14 +261,14 @@ expect_lacks "$OUT" "Building from source" "binary install: never mentions a sou
 before_listing="$(cd "$STATE" && find . -type f | sort)"
 before_config="$(cksum <"$STATE/config.env")"
 before_runner="$(cksum <"$STATE/run.sh")"
-before_time="$(stat_mtime "$STATE/bin/claude-bridge")"
+before_time="$(stat_mtime "$STATE/bin/tailscode-server")"
 sleep 1
 BASE="" PORT="" ENV_EXTRA="" install --no-service
 check "re-run: succeeds" test "$RC" -eq 0
 check "re-run: leaves the same files behind" test "$(cd "$STATE" && find . -type f | sort)" = "$before_listing"
 check "re-run: keeps the config" test "$(cksum <"$STATE/config.env")" = "$before_config"
 check "re-run: keeps the runner" test "$(cksum <"$STATE/run.sh")" = "$before_runner"
-check "re-run: puts the program in place again" test "$(stat_mtime "$STATE/bin/claude-bridge")" -gt "$before_time"
+check "re-run: puts the program in place again" test "$(stat_mtime "$STATE/bin/tailscode-server")" -gt "$before_time"
 expect_has "$OUT" "Password  sekret123" "re-run: prints the password the config already had"
 
 BASE="" PORT="" ENV_EXTRA="BRIDGE_PASSWORD=other" install --no-service
@@ -290,7 +296,7 @@ if [ "$(uname -s)" = Linux ]; then
     grep -Fxq "ExecStart=$STATE/run.sh" "$HOME_DIR/.config/systemd/user/test-bridge.service"
   check "service: enables it and restarts it as a user service" \
     bash -c "grep -Fxq 'systemctl --user daemon-reload' '$SERVICE_LOG' && grep -Fxq 'systemctl --user enable test-bridge.service' '$SERVICE_LOG' && grep -Fxq 'systemctl --user restart test-bridge.service' '$SERVICE_LOG'"
-  expect_has "$OUT" "claude-bridge is running." "ending: says running once the bridge answers"
+  expect_has "$OUT" "tailscode-server is running." "ending: says running once the bridge answers"
 fi
 
 fresh_home
@@ -299,7 +305,7 @@ BASE="" PORT="$CLOSED_PORT" ENV_EXTRA="BRIDGE_UNIT=test-bridge.service" install
 if [ "$(uname -s)" = Linux ]; then
   expect_has "$OUT" "is installed, but it is not answering on port $CLOSED_PORT" "ending: does not claim a bridge that does not answer is running"
   expect_has "$OUT" "journalctl --user -u test-bridge.service" "ending: says where to look"
-  expect_lacks "$OUT" "claude-bridge is running." "ending: no false running"
+  expect_lacks "$OUT" "tailscode-server is running." "ending: no false running"
 fi
 
 fresh_home
@@ -309,7 +315,7 @@ BASE="" PORT="" ENV_EXTRA="BRIDGE_CLAUDE=$SHIMS/claude BRIDGE_TAILSCALE=$SHIMS/t
 expect_has "$OUT" "Tailscale: installed, but not signed in" "pre-flight: a signed-out Tailscale is named"
 expect_has "$OUT" "sudo tailscale up" "pre-flight: and the fix is given"
 expect_has "$OUT" "Claude Code: installed, but not signed in" "pre-flight: a signed-out Claude Code is named"
-check "pre-flight: the install carries on regardless" test "$RC" -eq 0 -a -x "$STATE/bin/claude-bridge"
+check "pre-flight: the install carries on regardless" test "$RC" -eq 0 -a -x "$STATE/bin/tailscode-server"
 
 fresh_home
 shim tailscale 'case "$1" in status) echo "100.64.0.7 box tester linux -"; exit 0;; ip) echo 100.64.0.7;; esac'
@@ -343,7 +349,7 @@ BASE="$SERVER/badsum" PORT="" ENV_EXTRA="" install --no-service
 check "bad checksum: aborts when there is no way to build" test "$RC" -ne 0
 expect_has "$OUT" "Building from source instead, because the download did not match its checksum and was thrown away; that takes 5 to 15 minutes" "bad checksum: one sentence says why and how long"
 expect_has "$OUT" "https://www.swift.org/install/" "bad checksum: and how to get Swift"
-check "bad checksum: nothing was installed" test ! -e "$STATE/bin/claude-bridge" -a ! -e "$STATE/config.env"
+check "bad checksum: nothing was installed" test ! -e "$STATE/bin/tailscode-server" -a ! -e "$STATE/config.env"
 
 fresh_home
 shim git 'if [ "$1" = clone ]; then echo "$*" >>"'"$TMP"'/git.log"; exit 1; fi; exit 0'
@@ -351,7 +357,7 @@ shim swift 'exit 0'
 rm -f "$TMP/git.log"
 BASE="$SERVER/badsum" PORT="" ENV_EXTRA="" install --no-service
 check "bad checksum: with a toolchain the source build is what runs" grep -q "clone" "$TMP/git.log"
-expect_has "$OUT" "cloning https://github.com/guitaripod/claude-bridge into $HOME_DIR/.claude-bridge/src" "bad checksum: and it clones the repo"
+expect_has "$OUT" "cloning https://github.com/guitaripod/tailscode-server into $HOME_DIR/.tailscode-server/src" "bad checksum: and it clones the repo"
 
 fresh_home
 BASE="$SERVER/noasset" PORT="" ENV_EXTRA="" install --no-service
@@ -368,7 +374,7 @@ expect_has "$OUT" "because the prebuilt release could not be downloaded" "no net
 fresh_home
 BASE="$SERVER/nostart" PORT="" ENV_EXTRA="" install --no-service
 expect_has "$OUT" "because the prebuilt program does not start on this machine" "a program that will not run here: falls back and says why"
-check "a program that will not run here: is not installed" test ! -e "$STATE/bin/claude-bridge"
+check "a program that will not run here: is not installed" test ! -e "$STATE/bin/tailscode-server"
 
 fresh_home
 shim uname 'case "$1" in -s) echo Plan9;; -m) echo mips;; *) exec '"$(command -v uname)"' "$@";; esac'
@@ -389,7 +395,7 @@ real_touch="$(command -v touch)"
 shim tar 'cat "'"$STATE"'/update.state.json" >>"'"$PHASES"'"; exec '"$real_tar"' "$@"'
 shim touch 'cat "'"$STATE"'/update.state.json" >>"'"$PHASES"'"; exec '"$real_touch"' "$@"'
 before_config="$(cksum <"$STATE/config.env")"
-before_time="$(stat_mtime "$STATE/bin/claude-bridge")"
+before_time="$(stat_mtime "$STATE/bin/tailscode-server")"
 sleep 1
 BASE="" PORT="" ENV_EXTRA="" install --update --managed
 check "managed update: succeeds" test "$RC" -eq 0
@@ -398,15 +404,15 @@ check "managed update: the phases go running, then building" test "$(phase_words
 check "managed update: ends at restarting and leaves the service alone" test "$(json_field "$STATE/update.state.json" phase)" = restarting -a ! -s "$SERVICE_LOG"
 check "managed update: the state file has a start time, the installer's pid and the version it found" \
   bash -c "grep -Eq '^\\{\"phase\":\"restarting\",\"startedAt\":\"[0-9T:Z-]+\",\"pid\":[0-9]+,\"target\":\"9.9.9\"\\}\$' '$STATE/update.state.json'"
-check "managed update: the log says what happened" bash -c "grep -Fq 'downloading the latest claude-bridge' '$STATE/update.log' && grep -Fq 'installed claude-bridge 9.9.9' '$STATE/update.log'"
+check "managed update: the log says what happened" bash -c "grep -Fq 'downloading the latest tailscode-server' '$STATE/update.log' && grep -Fq 'installed tailscode-server 9.9.9' '$STATE/update.log'"
 check "managed update: the config is untouched" test "$(cksum <"$STATE/config.env")" = "$before_config"
-check "managed update: the new program is stamped as newer than the old" test "$(stat_mtime "$STATE/bin/claude-bridge")" -gt "$before_time"
+check "managed update: the new program is stamped as newer than the old" test "$(stat_mtime "$STATE/bin/tailscode-server")" -gt "$before_time"
 
 BASE="" PORT="" ENV_EXTRA="" install --update
 check "unmanaged update: succeeds and ends at succeeded with a finish time" \
   test "$RC" -eq 0 -a "$(json_field "$STATE/update.state.json" phase)" = succeeded -a -n "$(json_field "$STATE/update.state.json" finishedAt)"
 
-before_binary="$(cksum <"$STATE/bin/claude-bridge")"
+before_binary="$(cksum <"$STATE/bin/tailscode-server")"
 before_runner="$(cksum <"$STATE/run.sh")"
 BASE="$SERVER/badsum" PORT="" ENV_EXTRA="" install --update --managed
 check "failed update: exits non-zero" test "$RC" -ne 0
@@ -415,18 +421,18 @@ check "failed update: records failed, and the phase it failed in" \
 check "failed update: the last log line is a sentence for a person" \
   test "$(grep '^error: ' "$STATE/update.log" | tail -1)" = "error: the download did not match its checksum and was thrown away"
 check "failed update: the installed program and runner are untouched" \
-  test "$(cksum <"$STATE/bin/claude-bridge")" = "$before_binary" -a "$(cksum <"$STATE/run.sh")" = "$before_runner"
+  test "$(cksum <"$STATE/bin/tailscode-server")" = "$before_binary" -a "$(cksum <"$STATE/run.sh")" = "$before_runner"
 
 fresh_home
 BASE="" PORT="" ENV_EXTRA="BRIDGE_PASSWORD=sekret123" install --no-service >/dev/null
 mkdir -p "$STATE/staging"
 cp "$STATE/install.sh" "$STATE/staging/install.sh"
-before_time="$(stat_mtime "$STATE/bin/claude-bridge")"
+before_time="$(stat_mtime "$STATE/bin/tailscode-server")"
 sleep 1
 BASE="-" PORT="" ENV_EXTRA="" install_staged --update --managed
 check "update by the kept installer, with no base given: finds the release where the record says" \
   test "$RC" -eq 0 -a "$(json_field "$STATE/update.state.json" phase)" = restarting -a "$(json_field "$STATE/update.state.json" target)" = 9.9.9
-check "update by the kept installer: the program is put in place again" test "$(stat_mtime "$STATE/bin/claude-bridge")" -gt "$before_time"
+check "update by the kept installer: the program is put in place again" test "$(stat_mtime "$STATE/bin/tailscode-server")" -gt "$before_time"
 check "update by the kept installer: the record and the installer stay" \
   test "$(json_field "$STATE/install.json" mode)" = release -a "$(json_field "$STATE/install.json" base)" = "$SERVER/good" -a -x "$STATE/install.sh"
 
@@ -438,11 +444,11 @@ check "an archive without an installer says so and leaves the kept one alone" \
 
 fresh_home
 BASE="" PORT="" ENV_EXTRA="" install --no-service >/dev/null
-before_binary="$(cksum <"$STATE/bin/claude-bridge")"
+before_binary="$(cksum <"$STATE/bin/tailscode-server")"
 before_installer="$(cksum <"$STATE/install.sh")"
 BASE="$SERVER/badscript" PORT="" ENV_EXTRA="" install --update --managed
 check "an installer that is not a script is refused before anything is replaced" \
-  test "$RC" -ne 0 -a "$(json_field "$STATE/update.state.json" phase)" = failed -a "$(cksum <"$STATE/bin/claude-bridge")" = "$before_binary" -a "$(cksum <"$STATE/install.sh")" = "$before_installer"
+  test "$RC" -ne 0 -a "$(json_field "$STATE/update.state.json" phase)" = failed -a "$(cksum <"$STATE/bin/tailscode-server")" = "$before_binary" -a "$(cksum <"$STATE/install.sh")" = "$before_installer"
 check "an installer that is not a script: the reason is a sentence for a person" \
   test "$(grep '^error: ' "$STATE/update.log" | tail -1)" = "error: the installer in this release does not read as a script"
 
@@ -450,7 +456,7 @@ fresh_home
 BASE="" PORT="" ENV_EXTRA="" install --no-service >/dev/null
 BASE="$SERVER/badsum" PORT="" ENV_EXTRA="" install --update --managed
 check "a checksum failure on a release install: the old program, installer and record are as they were" \
-  test "$RC" -ne 0 -a "$("$STATE/bin/claude-bridge" --version)" = "claude-bridge 9.9.9" -a "$(json_field "$STATE/install.json" mode)" = release
+  test "$RC" -ne 0 -a "$("$STATE/bin/tailscode-server" --version)" = "tailscode-server 9.9.9" -a "$(json_field "$STATE/install.json" mode)" = release
 
 fresh_home
 mkdir -p "$STATE/src/.git"
@@ -464,8 +470,139 @@ fresh_home
 shim tailscale 'cat >/dev/null; case "$1" in status) exit 0;; ip) echo 100.64.0.9;; esac'
 shim claude 'cat >/dev/null; echo "{\"loggedIn\": true}"'
 PIPED=1 BASE="" PORT="" ENV_EXTRA="BRIDGE_PASSWORD=sekret123 BRIDGE_CLAUDE=$SHIMS/claude BRIDGE_TAILSCALE=$SHIMS/tailscale" install --no-service
-check "piped through bash like the one-liner: tools that read stdin cannot eat the script" test "$RC" -eq 0 -a -x "$STATE/bin/claude-bridge"
+check "piped through bash like the one-liner: tools that read stdin cannot eat the script" test "$RC" -eq 0 -a -x "$STATE/bin/tailscode-server"
 expect_has "$OUT" "http://100.64.0.9:$SERVER_PORT BRIDGE_PASSWORD=sekret123" "piped through bash like the one-liner: reaches the ending"
+
+fresh_home
+recording_service_shims
+HOME_STATE=1 BASE="" PORT="" ENV_EXTRA="" install
+OWN="$HOME_DIR/.tailscode-server"
+check "a new machine: everything lands under the server's own name" \
+  test "$RC" -eq 0 -a -x "$OWN/bin/tailscode-server" -a -f "$OWN/config.env" -a ! -e "$HOME_DIR/.claude-bridge"
+check "a new machine: the runner starts the program by its own name" grep -Fxq "exec \"$OWN/bin/tailscode-server\"" "$OWN/run.sh"
+check "a new machine: the install record names the project by its own name" \
+  test "$(json_field "$OWN/install.json" repo)" = https://github.com/guitaripod/tailscode-server
+if [ "$(uname -s)" = Linux ]; then
+  check "a new machine: the service carries the server's own name" \
+    bash -c "grep -Fxq 'ExecStart=$OWN/run.sh' '$HOME_DIR/.config/systemd/user/tailscode-server.service' && grep -Fxq 'systemctl --user restart tailscode-server.service' '$SERVICE_LOG'"
+else
+  check "a new machine: the service carries the server's own name" \
+    grep -Fq "<string>com.guitaripod.tailscode-server</string>" "$HOME_DIR/Library/LaunchAgents/com.guitaripod.tailscode-server.plist"
+fi
+
+# An install the way an installer from before the rename left it: the folder, the program, the
+# runner with its checksum, the settings and the service, all under the former name.
+former_home() {
+  fresh_home
+  recording_service_shims
+  FORMER_STATE="$HOME_DIR/.claude-bridge"
+  OWN="$HOME_DIR/.tailscode-server"
+  mkdir -p "$FORMER_STATE/bin"
+  printf '#!/bin/sh\necho "claude-bridge 1.0.0"\n' >"$FORMER_STATE/bin/claude-bridge"
+  chmod 755 "$FORMER_STATE/bin/claude-bridge"
+  printf 'export BRIDGE_PASSWORD="kept"\nexport BRIDGE_PORT=%s\n' "$SERVER_PORT" >"$FORMER_STATE/config.env"
+  printf '#!/usr/bin/env bash\nexec "%s/bin/claude-bridge"\n' "$FORMER_STATE" >"$FORMER_STATE/run.sh"
+  sha256sum "$FORMER_STATE/run.sh" | cut -d' ' -f1 >"$FORMER_STATE/run.sh.sha"
+  if [ "$(uname -s)" = Linux ]; then
+    FORMER_SERVICE="$HOME_DIR/.config/systemd/user/claude-bridge.service"
+  else
+    FORMER_SERVICE="$HOME_DIR/Library/LaunchAgents/com.guitaripod.claude-bridge.plist"
+  fi
+  mkdir -p "$(dirname "$FORMER_SERVICE")"
+  printf 'ExecStart=%s/run.sh\n<key>Label</key><string>com.guitaripod.claude-bridge</string>\n' "$FORMER_STATE" >"$FORMER_SERVICE"
+}
+
+former_home
+HOME_STATE=1 BASE="" PORT="" ENV_EXTRA="" install
+check "over a former install: the folder and the program keep their former names for the server to move" \
+  test "$RC" -eq 0 -a ! -e "$OWN" -a "$("$FORMER_STATE/bin/claude-bridge" --version)" = "claude-bridge 9.9.9" -a ! -e "$FORMER_STATE/bin/tailscode-server"
+check "over a former install: the password is the one that was there" grep -Fxq 'export BRIDGE_PASSWORD="kept"' "$FORMER_STATE/config.env"
+check "over a former install: the runner still starts the program by its former name" \
+  grep -Fxq "exec \"$FORMER_STATE/bin/claude-bridge\"" "$FORMER_STATE/run.sh"
+check "over a former install: the former service is the one restarted, and no second one is made" \
+  bash -c "grep -Eq '(restart claude-bridge.service|bootstrap .*com.guitaripod.claude-bridge.plist)' '$SERVICE_LOG' && ! ls '$HOME_DIR/.config/systemd/user/tailscode-server.service' '$HOME_DIR/Library/LaunchAgents/com.guitaripod.tailscode-server.plist' >/dev/null 2>&1"
+expect_lacks "$OUT" "moved this install" "over a former install: no move is claimed when the server made none"
+expect_has "$OUT" "Config    $FORMER_STATE/config.env" "over a former install: the ending names where things still are"
+
+former_home
+( sleep 3
+  mv "$FORMER_STATE" "$OWN" && ln -s "$OWN" "$FORMER_STATE"
+  mv "$OWN/bin/claude-bridge" "$OWN/bin/tailscode-server"
+  rm -f "$FORMER_SERVICE" ) &
+MOVER=$!
+HOME_STATE=1 BASE="" PORT="" ENV_EXTRA="BRIDGE_MOVE_PATIENCE=20" install
+wait "$MOVER" 2>/dev/null || true
+expect_has "$OUT" "moved this install from $FORMER_STATE to $OWN; the old path stays as a link" "a former install the server moves: the move is said"
+expect_has "$OUT" "Config    $OWN/config.env" "a former install the server moves: the ending names the new folder"
+expect_has "$OUT" "Program   $OWN/bin/tailscode-server" "a former install the server moves: and the program by its own name"
+
+former_home
+printf '{"version":"9.9.9","attempts":3,"reason":"the server did not come up under tailscode-server.service"}' >"$FORMER_STATE/move.json"
+HOME_STATE=1 BASE="" PORT="" ENV_EXTRA="" install
+expect_has "$OUT" "this install keeps its former name, claude-bridge, for now: the server did not come up under tailscode-server.service. It works as before, and the next update tries again." "a move the server gave up: the reason is said and the install is left working"
+expect_has "$OUT" "Config    $FORMER_STATE/config.env" "a move the server gave up: the ending names where things still are"
+
+former_home
+mv "$FORMER_STATE" "$OWN" && ln -s "$OWN" "$FORMER_STATE"
+mv "$OWN/bin/claude-bridge" "$OWN/bin/tailscode-server"
+rm -f "$FORMER_SERVICE"
+HOME_STATE=1 BASE="" PORT="" ENV_EXTRA="BRIDGE_STATE_DIR=$FORMER_STATE" install --no-service
+check "a moved install named by its former path: the link is followed to the server's own folder" \
+  test "$RC" -eq 0 -a "$("$OWN/bin/tailscode-server" --version)" = "tailscode-server 9.9.9" -a ! -e "$OWN/bin/claude-bridge" -a -L "$FORMER_STATE"
+check "a moved install named by its former path: the runner is written for the new folder" \
+  grep -Fxq "exec \"$OWN/bin/tailscode-server\"" "$OWN/run.sh"
+
+fresh_home
+BASE="" PORT="" ENV_EXTRA="" install --no-service
+printf '#!/usr/bin/env bash\nexport MINE=1\nexec "%s/bin/claude-bridge"\n' "$STATE" >"$STATE/run.sh"
+BASE="" PORT="" ENV_EXTRA="" install --no-service
+check "a runner somebody edited that starts the former name: the program is put where that runner finds it" \
+  test "$RC" -eq 0 -a "$("$STATE/bin/claude-bridge" --version)" = "claude-bridge 9.9.9"
+expect_has "$OUT" "keeping $STATE/run.sh" "a runner somebody edited that starts the former name: and the runner is left alone"
+
+# A machine the 1.51.0 installer set up, updating the way its server does it: with the installer it
+# kept, from the place it was installed from, into the folder it lives in.
+OLD_INSTALLER="$ROOT/scripts/fixtures/install-1.51.0.sh"
+OLD_ASSET="claude-bridge-9.9.8-$PLATFORM.tar.gz"
+OLD_STAGE="$TMP/old-stage"
+mkdir -p "$OLD_STAGE" "$WWW/old"
+sed 's/9\.9\.9/9.9.8/' "$FAKE" >"$OLD_STAGE/claude-bridge"
+chmod 755 "$OLD_STAGE/claude-bridge"
+cp "$OLD_INSTALLER" "$OLD_STAGE/install.sh"
+tar -czf "$WWW/old/$OLD_ASSET" -C "$OLD_STAGE" claude-bridge install.sh
+printf '%s  %s\n' "$(sha256sum "$WWW/old/$OLD_ASSET" | cut -d' ' -f1)" "$OLD_ASSET" >"$WWW/old/$OLD_ASSET.sha256"
+printf '9.9.8\n' >"$WWW/old/latest.txt"
+
+fresh_home
+recording_service_shims
+FORMER_STATE="$HOME_DIR/.claude-bridge"
+OLD_ENV=(env -i HOME="$HOME_DIR" USER=tester PATH="$SHIMS:$TOOLS" BRIDGE_PORT="$SERVER_PORT"
+  BRIDGE_HEALTH_ATTEMPTS=2 BRIDGE_TAILSCALE="$TMP/no-tailscale")
+OUT="$("${OLD_ENV[@]}" BRIDGE_RELEASE_BASE="$SERVER/old" "$BASH_BIN" "$OLD_INSTALLER" 2>&1)" && RC=0 || RC=$?
+check "a 1.51.0 machine: its installer sets it up under the former name" \
+  test "$RC" -eq 0 -a "$("$FORMER_STATE/bin/claude-bridge" --version)" = "claude-bridge 9.9.8"
+check "a 1.51.0 machine: it keeps the installer it came with" cmp -s "$FORMER_STATE/install.sh" "$OLD_INSTALLER"
+
+OUT="$("${OLD_ENV[@]}" BRIDGE_STATE_DIR="$FORMER_STATE" BRIDGE_RELEASE_BASE="$SERVER/good" "$BASH_BIN" "$FORMER_STATE/install.sh" --update --managed 2>&1)" && RC=0 || RC=$?
+check "a 1.51.0 machine updating: its own installer takes the release packed under the former name" \
+  bash -c "test '$RC' -eq 0 && grep -Fq 'GET /good/claude-bridge-9.9.9-$PLATFORM.tar.gz HTTP/1.1\" 200' '$TMP/server.log'"
+check "a 1.51.0 machine updating: the program it starts is the new one, answering to the former name" \
+  test "$("$FORMER_STATE/bin/claude-bridge" --version)" = "claude-bridge 9.9.9"
+check "a 1.51.0 machine updating: the installer it keeps from now on is this one" \
+  bash -c "cmp -s '$FORMER_STATE/install.sh' '$ROOT/install.sh' && test \"\$(cat '$FORMER_STATE/install.sh.sha256')\" = \"\$(sha256sum '$ROOT/install.sh' | cut -d' ' -f1)\""
+check "a 1.51.0 machine updating: the update is left for the server to finish by restarting" \
+  test "$(phase_words "$FORMER_STATE/update.state.json")" = "restarting "
+check "a 1.51.0 machine updating: nothing is made under the new name by the script" test ! -e "$HOME_DIR/.tailscode-server"
+
+before_time="$(stat_mtime "$FORMER_STATE/bin/claude-bridge")"
+sleep 1
+OUT="$("${OLD_ENV[@]}" BRIDGE_STATE_DIR="$FORMER_STATE" BRIDGE_RELEASE_BASE="$SERVER/good" "$BASH_BIN" "$FORMER_STATE/install.sh" --update --managed 2>&1)" && RC=0 || RC=$?
+check "a machine still under the former name updating with this installer: the program stays where its runner starts it" \
+  test "$RC" -eq 0 -a "$("$FORMER_STATE/bin/claude-bridge" --version)" = "claude-bridge 9.9.9" -a "$(stat_mtime "$FORMER_STATE/bin/claude-bridge")" -gt "$before_time" -a ! -e "$FORMER_STATE/bin/tailscode-server" -a ! -e "$HOME_DIR/.tailscode-server"
+check "a machine still under the former name updating with this installer: the release under the server's own name is what it takes" \
+  grep -Fq "downloading the latest tailscode-server for $PLATFORM" "$FORMER_STATE/update.log"
+check "a machine still under the former name updating with this installer: the runner is still the one that starts the former name" \
+  grep -Fxq "exec \"$FORMER_STATE/bin/claude-bridge\"" "$FORMER_STATE/run.sh"
 
 printf '\n%s passed, %s failed\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

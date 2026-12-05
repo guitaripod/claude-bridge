@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 private func text(of message: Message) -> String {
     message.parts.compactMap { part -> String? in

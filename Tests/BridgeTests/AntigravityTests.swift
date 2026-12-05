@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A machine whose Antigravity is `Fixtures/fake-antigravity-agent.py`: it answers in the shapes
 /// `agy acp` 1.5.18 was recorded sending, under the id the recipe knows, so the recipe's own rules

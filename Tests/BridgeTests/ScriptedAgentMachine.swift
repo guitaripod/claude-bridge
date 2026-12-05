@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A bridge with one scripted ACP agent on it (`Fixtures/fake-acp-agent.py`), ready under the id
 /// a test gives it, so a test runs whole turns against an agent whose every move it chose:

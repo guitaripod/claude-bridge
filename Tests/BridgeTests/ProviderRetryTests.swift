@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A request to Anthropic that fails and is tried again leaves the turn open and silent for as
 /// long as the CLI waits. The CLI says so on every attempt; the bridge has to pass that on as a

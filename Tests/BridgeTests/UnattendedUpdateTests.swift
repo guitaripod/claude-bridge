@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A machine that replaces itself while nobody is watching has to be wrong about nothing, so the
 /// two facts it decides on — is anything running, and has this commit already refused to build —

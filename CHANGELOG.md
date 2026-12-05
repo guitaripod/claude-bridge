@@ -4,6 +4,12 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.52.0 — 2026-12-05
+
+- claude-bridge is now tailscode-server. It hosts Claude Code, opencode, Oh My Pi and every other agent for Tailscode, so it carries the app's name. A machine that updates moves itself the first time it starts: the folder becomes `~/.tailscode-server`, the program `tailscode-server`, and the service `tailscode-server.service` on Linux or `com.guitaripod.tailscode-server` on a Mac. Your chats, settings, password and address stay as they are, and `~/.claude-bridge` stays as a link, so a path you wrote down keeps working. If the server does not come up under its new name, everything is put back as it was and the next update tries again. Drop-ins you added beside the systemd unit move with it, a service you wrote yourself is left alone, and the settings keep their `BRIDGE_` names. Anything of yours that names the service (`systemctl --user restart claude-bridge`) needs the new name.
+- On a Mac, macOS asks once more for the privacy permissions it had given the old name (Documents, Desktop, Full Disk Access), because the program has a new place. Answer on the Mac the next time an agent reaches into one of those folders.
+- The install command is now `curl -fsSL https://raw.githubusercontent.com/guitaripod/tailscode-server/master/install.sh | bash`. The old address keeps working.
+
 ## 1.51.0 — 2026-12-05
 
 - One server is left running on a machine that moved here. Once Tailscode has moved opencode's or Oh My Pi's chats onto this bridge, it asks the bridge to turn the agent's old server off, and the bridge stops `opencode serve` or omp-bridge and keeps it from starting again. A server in the middle of a turn is not cut off: the bridge asks it first, leaves it up while it is busy, and turns it off by itself as soon as the turn is over, across a restart of its own too. Nothing is deleted: the service files, the settings and omp-bridge's state stay, and enabling the service again brings it back. An opencode service nothing says was set up for Tailscode is left alone, and the bridge refuses while it does not host the agent itself.

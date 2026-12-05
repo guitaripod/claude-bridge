@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A chat is dated by the last thing said in it. The CLI writes its own bookkeeping into the same
 /// file whenever a process leaves a session — reaped after half an hour, or stopped by a restart —

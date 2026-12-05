@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// Search's promise: it finds what was actually said — prose, reasoning, the command that ran and
 /// what it answered — across every conversation on the machine, and it never claims a completeness

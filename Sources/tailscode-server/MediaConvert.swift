@@ -110,7 +110,7 @@ actor MediaConvert {
                 URL(fileURLWithPath: $0)
             } ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cache")
         #endif
-        return base.appendingPathComponent("claude-bridge/converted", isDirectory: true)
+        return base.appendingPathComponent("\(ServerIdentity.program)/converted", isDirectory: true)
     }
 
     /// FNV-1a over the file's path, size and modification time.

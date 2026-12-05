@@ -271,7 +271,7 @@ enum ProcessProbe {
 
     /// A Claude Code process, however it was installed: the native binary names itself `claude`,
     /// a package install runs under node with the package on its command line. The bridge itself
-    /// is `claude-bridge` and never matches. The command line is read only for a JavaScript
+    /// is `tailscode-server` and never matches. The command line is read only for a JavaScript
     /// runtime: this runs over every process on the machine every two seconds, and reading the
     /// command line of each one doubled the files it opened for nothing.
     private static func isClaudeCLI(_ pid: Int32) -> Bool {

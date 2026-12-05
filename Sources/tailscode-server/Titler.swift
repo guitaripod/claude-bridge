@@ -8,8 +8,7 @@ enum Titler {
     static func title(
         binary: String, projectsDir: String, user: String, assistant: String
     ) async -> String? {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let cwd = "\(home)/.claude-bridge/titler"
+        let cwd = "\(ServerIdentity.homeFolder())/titler"
         try? FileManager.default.createDirectory(
             atPath: cwd, withIntermediateDirectories: true)
         defer { cleanupTranscripts(projectsDir: projectsDir, cwd: cwd) }
@@ -48,8 +47,7 @@ enum Titler {
         binary: String, projectsDir: String, current: String, prompts: [String], assistant: String
     ) async -> Verdict {
         guard !prompts.isEmpty else { return .failed }
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let cwd = "\(home)/.claude-bridge/titler"
+        let cwd = "\(ServerIdentity.homeFolder())/titler"
         try? FileManager.default.createDirectory(
             atPath: cwd, withIntermediateDirectories: true)
         defer { cleanupTranscripts(projectsDir: projectsDir, cwd: cwd) }
@@ -118,8 +116,7 @@ enum Titler {
         binary: String, projectsDir: String, current: String, prompts: [String]
     ) async -> [Segment]? {
         guard !prompts.isEmpty else { return nil }
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let cwd = "\(home)/.claude-bridge/titler"
+        let cwd = "\(ServerIdentity.homeFolder())/titler"
         try? FileManager.default.createDirectory(
             atPath: cwd, withIntermediateDirectories: true)
         defer { cleanupTranscripts(projectsDir: projectsDir, cwd: cwd) }
@@ -173,8 +170,7 @@ enum Titler {
     static func gist(
         binary: String, projectsDir: String, title: String, prompts: [String], answer: String
     ) async -> String? {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let cwd = "\(home)/.claude-bridge/titler"
+        let cwd = "\(ServerIdentity.homeFolder())/titler"
         try? FileManager.default.createDirectory(
             atPath: cwd, withIntermediateDirectories: true)
         defer { cleanupTranscripts(projectsDir: projectsDir, cwd: cwd) }
@@ -255,7 +251,7 @@ enum Titler {
                 process.arguments = arguments(prompt: prompt)
                 process.currentDirectoryURL = URL(fileURLWithPath: cwd)
                 var environment = ProcessInfo.processInfo.environment
-                environment["CLAUDE_CODE_ENTRYPOINT"] = "claude-bridge-titler"
+                environment["CLAUDE_CODE_ENTRYPOINT"] = "\(ServerIdentity.program)-titler"
                 process.environment = environment
                 process.standardError = FileHandle.nullDevice
                 let stdout: Pipe

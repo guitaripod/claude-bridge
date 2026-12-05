@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 private let firstChangelog = ReleaseWorld.changelog([("1.0.0", ["The first release."])])
 private let secondChangelog = ReleaseWorld.changelog([
@@ -59,7 +59,7 @@ private func quiet(_ service: UpdateService) async {
             return pipe
         }
         reported.waitUntilExit()
-        #expect(String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self) == "claude-bridge 1.1.0\n")
+        #expect(String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self) == "tailscode-server 1.1.0\n")
         #expect(installed.contents("build.json")?.contains("\"version\":\"1.1.0\"") == true)
         #expect(installed.contents("install.sh.sha256")?.count == 65)
         #expect(KeptInstaller(stateDirectory: installed.state).verdict() == .verified)
@@ -79,7 +79,7 @@ private func quiet(_ service: UpdateService) async {
         #expect(landed.running == "1.1.0")
         #expect(!world.requests(for: scenario).isEmpty)
         #expect(
-            world.requests(for: scenario).contains { $0.contains("claude-bridge-1.1.0-") && $0.contains(" 200 ") })
+            world.requests(for: scenario).contains { $0.contains("tailscode-server-1.1.0-") && $0.contains(" 200 ") })
     }
 
     @Test func aChecksumThatDoesNotMatchLeavesTheOldProgramRunning() async throws {
@@ -111,7 +111,7 @@ private func quiet(_ service: UpdateService) async {
         #expect(installed.contents("build.json") == stamp)
         #expect(installed.contents("run.sh") == runner)
         #expect(installed.contents("install.sh") == installer)
-        #expect(!FileManager.default.fileExists(atPath: installed.state.appendingPathComponent("bin/.claude-bridge.new").path))
+        #expect(!FileManager.default.fileExists(atPath: installed.state.appendingPathComponent("bin/.tailscode-server.new").path))
     }
 
     @Test func aMachineThatFailedToTakeAReleaseIsNotAskedToTryItAgainAtOnce() async throws {
@@ -123,7 +123,7 @@ private func quiet(_ service: UpdateService) async {
         await service.considerUpdating()
         let held = await eventually { await service.status(refreshing: false).automation?.holdingOff != nil }
         #expect(held)
-        let first = world.requests(for: scenario).filter { $0.contains("claude-bridge-1.1.0-") }.count
+        let first = world.requests(for: scenario).filter { $0.contains("tailscode-server-1.1.0-") }.count
         #expect(first > 0)
 
         let status = await service.status(fetchingNow: true)
@@ -133,7 +133,7 @@ private func quiet(_ service: UpdateService) async {
         #expect(status.automation?.holdingOff?.contains("1.1.0") == true)
         await service.considerUpdating()
         try await Task.sleep(for: .milliseconds(500))
-        #expect(world.requests(for: scenario).filter { $0.contains("claude-bridge-1.1.0-") }.count == first)
+        #expect(world.requests(for: scenario).filter { $0.contains("tailscode-server-1.1.0-") }.count == first)
         #expect(await service.status(refreshing: false).job?.id == status.job?.id)
     }
 
@@ -195,7 +195,7 @@ private func quiet(_ service: UpdateService) async {
         #expect(!accepted)
         #expect(refused.job == nil)
         #expect(!FileManager.default.fileExists(atPath: installed.home.appendingPathComponent("pwned").path))
-        #expect(world.requests(for: scenario).filter { $0.contains("claude-bridge-1.1.0-") }.isEmpty)
+        #expect(world.requests(for: scenario).filter { $0.contains("tailscode-server-1.1.0-") }.isEmpty)
     }
 
     @Test func aMachineWithoutTheKeptInstallerSaysHowToGetOne() async throws {

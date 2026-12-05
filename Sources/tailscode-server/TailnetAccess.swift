@@ -306,7 +306,7 @@ struct AccessMiddleware: RouterMiddleware {
             return try await next(request, context)
         }
         var headers = HTTPFields()
-        headers[.wwwAuthenticate] = "Basic realm=\"claude-bridge\""
+        headers[.wwwAuthenticate] = "Basic realm=\"\(ServerIdentity.program)\""
         guard let gate, await gate.isActive else {
             return Response(status: .unauthorized, headers: headers)
         }

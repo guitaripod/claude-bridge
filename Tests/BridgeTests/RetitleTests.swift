@@ -1,6 +1,6 @@
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 @Suite("A conversation's title follows its topic")
 struct RetitleTests {

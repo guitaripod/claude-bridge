@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// The prebuilt binary a release ships answers `--version` from a constant, and the release script
 /// packages it under the newest numbered heading in the CHANGELOG, below any Unreleased section.
@@ -23,24 +23,24 @@ import Testing
     }
 
     @Test func versionIsAskedForByFlagOrWord() {
-        #expect(BridgeVersion.isVersionRequest(["claude-bridge", "--version"]))
-        #expect(BridgeVersion.isVersionRequest(["claude-bridge", "version"]))
+        #expect(BridgeVersion.isVersionRequest(["tailscode-server", "--version"]))
+        #expect(BridgeVersion.isVersionRequest(["tailscode-server", "version"]))
     }
 
     @Test func nothingElseIsAVersionRequest() {
-        #expect(!BridgeVersion.isVersionRequest(["claude-bridge"]))
-        #expect(!BridgeVersion.isVersionRequest(["claude-bridge", "pair"]))
+        #expect(!BridgeVersion.isVersionRequest(["tailscode-server"]))
+        #expect(!BridgeVersion.isVersionRequest(["tailscode-server", "pair"]))
         #expect(!BridgeVersion.isVersionRequest(["--version"]))
     }
 
     @Test func theLineNamesTheBridgeAndItsVersion() {
-        #expect(BridgeVersion.versionLine() == "claude-bridge \(BridgeVersion.fallback)")
+        #expect(BridgeVersion.versionLine() == "tailscode-server \(BridgeVersion.fallback)")
     }
 
     @Test func anArgumentTheBridgeDoesNotKnowIsRefusedRatherThanIgnored() {
-        #expect(BridgeVersion.unknownCommand(["claude-bridge", "frobnicate"]) == "frobnicate")
-        #expect(BridgeVersion.unknownCommand(["claude-bridge", "--port", "1"]) == "--port")
-        #expect(BridgeVersion.unknownCommand(["claude-bridge"]) == nil)
-        #expect(BridgeVersion.unknownCommand(["claude-bridge", "--version"]) == nil)
+        #expect(BridgeVersion.unknownCommand(["tailscode-server", "frobnicate"]) == "frobnicate")
+        #expect(BridgeVersion.unknownCommand(["tailscode-server", "--port", "1"]) == "--port")
+        #expect(BridgeVersion.unknownCommand(["tailscode-server"]) == nil)
+        #expect(BridgeVersion.unknownCommand(["tailscode-server", "--version"]) == nil)
     }
 }

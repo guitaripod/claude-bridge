@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A run launched into the background is the one kind of work whose parent turn closes at second
 /// one: the launch answers in milliseconds, the model stops speaking, and the session then goes

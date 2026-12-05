@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// The CLI's own count of what fills a conversation's window, read into the shape clients get.
 @Suite("Context usage")

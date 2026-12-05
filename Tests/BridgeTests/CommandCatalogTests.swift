@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// The catalog's promise: everything a typed `/name` would actually resolve on this machine —
 /// command files, skills, saved workflows — is listed exactly once, under the name that runs it.

@@ -4,7 +4,7 @@ import Hummingbird
 import NIOCore
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A player reads one file on a ticket, a range at a time, and nothing else.
 @Suite("File tickets")

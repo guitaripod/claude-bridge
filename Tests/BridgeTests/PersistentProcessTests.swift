@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A stand-in for the long-lived `claude -p --input-format stream-json`: it reads one prompt per
 /// line off stdin and answers each with a turn, answers a control request the way the CLI does,
@@ -402,7 +402,7 @@ struct PersistentProcessTests {
         #expect(notice.contains("Ended a stuck shell"))
         #expect(notice.contains("sleep 900"))
         let written = (try? String(contentsOf: fake.root.appendingPathComponent("h1.output"), encoding: .utf8)) ?? ""
-        #expect(written.contains("[claude-bridge] Ended this command"))
+        #expect(written.contains("[tailscode-server] Ended this command"))
 
         await store.reapIdleProcesses(now: later.addingTimeInterval(ClaudeProcess.stallWindow + 60))
         #expect(await store.backgroundWork(for: session.id) == nil)
@@ -520,7 +520,7 @@ struct PersistentProcessTests {
         let written =
             (try? String(contentsOf: fake.root.appendingPathComponent("h2.output"), encoding: .utf8))
             ?? ""
-        #expect(written.contains("[claude-bridge] Ended this command"))
+        #expect(written.contains("[tailscode-server] Ended this command"))
     }
 
     @Test("Work the CLI will not stop and the machine cannot find is refused in its own words")

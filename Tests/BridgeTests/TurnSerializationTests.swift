@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A stand-in for the `claude` CLI: it records that it ran, emits one init line so the runner
 /// learns a session id, holds the turn open long enough for a second client to send, then exits.

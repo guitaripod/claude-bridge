@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 private func scratch() throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("expert-tests-\(UUID().uuidString)")

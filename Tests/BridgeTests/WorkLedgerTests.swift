@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 private let epoch = Date(timeIntervalSince1970: 1_800_000_000)
 

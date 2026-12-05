@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A machine with one agent that keeps conversations of its own: the fixture in
 /// `Fixtures/fake-acp-library.py`, whose library is a file the test writes, so a conversation

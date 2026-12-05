@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A stand-in for the `claude` CLI that holds each turn for a while and exits, counting how many
 /// turns it was asked to run.

@@ -70,7 +70,7 @@ enum OpenCodeGoUsage {
         request.setValue("Bearer \(key)", forHTTPHeaderField: "authorization")
         request.setValue("application/json", forHTTPHeaderField: "accept")
         request.setValue(
-            "claude-bridge (+https://github.com/guitaripod/claude-bridge)",
+            ServerIdentity.userAgent,
             forHTTPHeaderField: "user-agent")
         do {
             let (data, response) = try await URLSession.shared.data(for: request)

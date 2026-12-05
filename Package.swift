@@ -3,7 +3,7 @@ import Foundation
 import PackageDescription
 
 let package = Package(
-    name: "claude-bridge",
+    name: "tailscode-server",
     platforms: [.macOS(.v15)],
     dependencies: [
         .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.0.0"),
@@ -13,7 +13,7 @@ let package = Package(
     ],
     targets: [
         .executableTarget(
-            name: "claude-bridge",
+            name: "tailscode-server",
             dependencies: [
                 .product(name: "Hummingbird", package: "hummingbird"),
                 .product(name: "HummingbirdCompression", package: "hummingbird-compression"),
@@ -23,9 +23,10 @@ let package = Package(
                 .product(name: "TerminalWire", package: "CodingAgentKit"),
             ]
         ),
+        .executableTarget(name: "claude-bridge"),
         .testTarget(
             name: "BridgeTests",
-            dependencies: ["claude-bridge"],
+            dependencies: ["tailscode-server"],
             exclude: ["Fixtures"]
         ),
     ]
@@ -33,14 +34,14 @@ let package = Package(
 
 /// Where CodingAgentKit is read from. A working copy beside this one wins, so a change that spans
 /// both lands in one edit; every other tree, a packager's clone or a CI runner's, resolves the
-/// published tag. `CLAUDE_BRIDGE_KIT_REMOTE=1` skips straight to the tag, which a release build
+/// published tag. `TAILSCODE_SERVER_KIT_REMOTE=1` skips straight to the tag, which a release build
 /// sets so it can never be made from an unpublished working copy.
 enum Kit {
     static let remote = "https://github.com/guitaripod/CodingAgentKit.git"
     static let version = Version(0, 65, 0)
 
     static var dependency: Package.Dependency {
-        let forced = ProcessInfo.processInfo.environment["CLAUDE_BRIDGE_KIT_REMOTE"] ?? ""
+        let forced = ProcessInfo.processInfo.environment["TAILSCODE_SERVER_KIT_REMOTE"] ?? ""
         guard forced.isEmpty || forced == "0" else {
             return .package(url: remote, from: version)
         }

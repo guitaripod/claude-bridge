@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// Whether a turn is over decides which chats a client draws as live, and it has to be read off
 /// the transcript, because nothing else survives a CLI that ran in a terminal. These pin the

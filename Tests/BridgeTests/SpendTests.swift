@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// What a conversation cost is read from the file the CLI writes anyway, so these pin the two
 /// things that reading can get wrong: where one turn ends and the next begins, and which tier each

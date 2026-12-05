@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// An update is followed by clients that were not there when it started and judged by a process
 /// that did not start it, so the job's rules — how it moves, how it ends, and what it says the new
@@ -65,7 +65,7 @@ import Testing
 
     @Test func theInstallersOwnRefusalIsTheReason() {
         let log = """
-            updating /home/me/.claude-bridge/src
+            updating /home/me/.tailscode-server/src
             building (this takes a few minutes the first time)
             error: only 900 MB free where the checkout lives; the build needs about 2 GB
             """

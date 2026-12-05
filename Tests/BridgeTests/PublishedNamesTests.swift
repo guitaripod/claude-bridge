@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 @Suite("The names a conversation is published under")
 struct PublishedNamesTests {

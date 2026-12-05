@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A conversation can change model or effort halfway through — `/model`, `/effort`, or a client
 /// sending its own — and only the transcript records it. These pin the rule that the *last*

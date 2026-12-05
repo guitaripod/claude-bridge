@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 private func said(_ session: Session) -> String {
     let answer = session.messages.last { $0.role == .assistant }

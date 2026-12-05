@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A client holds a compaction as running from the moment it is told one started until it is
 /// told one ended, and queues every prompt behind it meanwhile. The bridge is the only thing

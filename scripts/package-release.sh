@@ -2,9 +2,16 @@
 #
 # Builds the release binary and packs it the way install.sh downloads it:
 #
+#   dist/tailscode-server-<version>-<os>-<arch>.tar.gz
+#   dist/tailscode-server-<version>-<os>-<arch>.tar.gz.sha256
 #   dist/claude-bridge-<version>-<os>-<arch>.tar.gz
 #   dist/claude-bridge-<version>-<os>-<arch>.tar.gz.sha256
 #   dist/CHANGELOG-<version>.md
+#
+# The second archive is the same program under the name it had until 1.52.0, with the same
+# installer. A machine installed before then updates with the installer it kept, which asks for
+# that archive, takes out a program of that name and keeps it only if it answers to it; the program
+# does, and moves the install to its own name the first time it starts.
 #
 # <version> is the newest numbered heading of CHANGELOG.md (an Unreleased section above it does not
 # count), the same number the binary reports for --version, and the script refuses to pack a binary
@@ -34,7 +41,8 @@
 
 set -euo pipefail
 
-NAME="claude-bridge"
+NAME="tailscode-server"
+FORMER_NAME="claude-bridge"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$ROOT/dist"
 BUILD=1
@@ -87,6 +95,7 @@ VERSION="${GIVEN_VERSION:-$(changelog_version)}"
 [ -n "$VERSION" ] || die "no version heading at the head of CHANGELOG.md"
 PLATFORM="$(platform)"
 ASSET="$NAME-$VERSION-$PLATFORM.tar.gz"
+FORMER_ASSET="$FORMER_NAME-$VERSION-$PLATFORM.tar.gz"
 NOTES="CHANGELOG-$VERSION.md"
 
 write_notes() {
@@ -127,16 +136,22 @@ cp "$ROOT/LICENSE" "$STAGE/LICENSE"
 cp "$ROOT/install.sh" "$STAGE/install.sh"
 chmod 755 "$STAGE/install.sh"
 [ "$(uname -s)" = "Darwin" ] || strip "$STAGE/$NAME" 2>/dev/null || true
+cp -p "$STAGE/$NAME" "$STAGE/$FORMER_NAME"
 
 mkdir -p "$OUT"
-rm -f "$OUT/$ASSET" "$OUT/$ASSET.sha256"
+rm -f "$OUT/$ASSET" "$OUT/$ASSET.sha256" "$OUT/$FORMER_ASSET" "$OUT/$FORMER_ASSET.sha256"
 write_notes
 COPYFILE_DISABLE=1 tar -czf "$OUT/$ASSET" -C "$STAGE" "$NAME" LICENSE install.sh
 printf '%s  %s\n' "$(checksum "$OUT/$ASSET")" "$ASSET" >"$OUT/$ASSET.sha256"
+COPYFILE_DISABLE=1 tar -czf "$OUT/$FORMER_ASSET" -C "$STAGE" "$FORMER_NAME" LICENSE install.sh
+printf '%s  %s\n' "$(checksum "$OUT/$FORMER_ASSET")" "$FORMER_ASSET" >"$OUT/$FORMER_ASSET.sha256"
 
 CHECK="$(mktemp -d)"
 trap 'rm -rf "$STAGE" "$CHECK"' EXIT
 tar -xzf "$OUT/$ASSET" -C "$CHECK"
 [ "$("$CHECK/$NAME" --version)" = "$NAME $VERSION" ] || die "the packed binary does not start"
+tar -xzf "$OUT/$FORMER_ASSET" -C "$CHECK"
+[ "$("$CHECK/$FORMER_NAME" --version)" = "$FORMER_NAME $VERSION" ] ||
+  die "the binary packed under its former name does not answer to it"
 
-printf '%s\n%s\n%s\n' "$OUT/$ASSET" "$OUT/$ASSET.sha256" "$OUT/$NOTES"
+printf '%s\n' "$OUT/$ASSET" "$OUT/$ASSET.sha256" "$OUT/$FORMER_ASSET" "$OUT/$FORMER_ASSET.sha256" "$OUT/$NOTES"

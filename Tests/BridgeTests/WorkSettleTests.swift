@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 @Suite("A push waits for the work to be over, as each device asked")
 struct WorkSettleTests {

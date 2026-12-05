@@ -4,7 +4,7 @@ import Hummingbird
 import NIOCore
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// A service manager that keeps what it was told: which services are up, which start by
 /// themselves, and every command in the order it came.
@@ -253,12 +253,12 @@ struct FormerServerTests {
 
     @Test("an environment file is read as a shell reads it")
     func readsEnvironmentFiles() {
-        #expect(FormerServerDesk.value(of: "OMP_PASSWORD", in: "OMP_PASSWORD=\"abc def\"\n") == "abc def")
-        #expect(FormerServerDesk.value(of: "A", in: "export A='one'\nB=two\n") == "one")
-        #expect(FormerServerDesk.value(of: "A", in: "A=first\nA=second\n") == "second")
-        #expect(FormerServerDesk.value(of: "A", in: "AB=no\n# A=commented\n") == nil)
-        #expect(FormerServerDesk.value(of: "A", in: "A=\n") == nil)
-        #expect(FormerServerDesk.value(of: "A", in: "A=\"\"\n") == nil)
+        #expect(EnvironmentFile.value(of: "OMP_PASSWORD", in: "OMP_PASSWORD=\"abc def\"\n") == "abc def")
+        #expect(EnvironmentFile.value(of: "A", in: "export A='one'\nB=two\n") == "one")
+        #expect(EnvironmentFile.value(of: "A", in: "A=first\nA=second\n") == "second")
+        #expect(EnvironmentFile.value(of: "A", in: "AB=no\n# A=commented\n") == nil)
+        #expect(EnvironmentFile.value(of: "A", in: "A=\n") == nil)
+        #expect(EnvironmentFile.value(of: "A", in: "A=\"\"\n") == nil)
     }
 }
 

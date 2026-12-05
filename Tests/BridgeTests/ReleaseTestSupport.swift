@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 enum Repository {
     static let root = URL(fileURLWithPath: #filePath)
@@ -184,9 +184,9 @@ final class ReleaseWorld: @unchecked Sendable {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let work = makeTemporaryDirectory("publish")
         defer { try? FileManager.default.removeItem(at: work) }
-        let program = work.appendingPathComponent("claude-bridge")
+        let program = work.appendingPathComponent("tailscode-server")
         try? writeExecutable(
-            "#!/bin/sh\ncase \"${1:-}\" in --version) echo \"claude-bridge \(version)\" ;; esac\n",
+            "#!/bin/sh\ncase \"${1:-}\" in --version) echo \"${0##*/} \(version)\" ;; esac\n",
             to: program)
         let notes = work.appendingPathComponent("CHANGELOG.md")
         try? changelog.write(to: notes, atomically: true, encoding: .utf8)
@@ -237,7 +237,7 @@ struct ReleaseMachine {
         return (machine, ran)
     }
 
-    var program: URL { state.appendingPathComponent("bin/claude-bridge") }
+    var program: URL { state.appendingPathComponent("bin/tailscode-server") }
 
     func contents(_ name: String) -> String? {
         try? String(contentsOf: state.appendingPathComponent(name), encoding: .utf8)

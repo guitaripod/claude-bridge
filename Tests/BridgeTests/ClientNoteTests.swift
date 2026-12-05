@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 /// The note that tells Claude its replies are read in Tailscode rides on every conversation's
 /// command line as an append, never as a replacement of Claude Code's own prompt.

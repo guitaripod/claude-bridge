@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 @Suite struct OpenCodeGoUsageTests {
     @Test func statusMapsGoWindowsWithExactMoney() throws {

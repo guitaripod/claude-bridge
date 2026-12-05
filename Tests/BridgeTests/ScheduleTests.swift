@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import claude_bridge
+@testable import tailscode_server
 
 private let utc: Calendar = Scheduler.calendar(TimeZone(identifier: "UTC")!)
 
