@@ -618,13 +618,17 @@ struct OpencodeAPITests {
         script.answer(
             "GET /api/session?limit=1000",
             """
-            {"data":[{"id":"ses_root","time":{"created":1796396222911}},
+            {"data":[{"id":"ses_root","time":{"created":1796396222911},
+            "model":{"id":"deepseek-v4.1-flash","providerID":"opencode-go","variant":"max"}},
             {"id":"ses_kid","parentID":"ses_root","agent":"general","time":{"created":1796396441593}},
             {"id":"ses_bare","parentID":""}],"cursor":{"next":"abc"}}
             """)
         script.answer(
             "GET /api/session?limit=1000&cursor=abc",
-            "{\"data\":[{\"id\":\"ses_late\",\"parentID\":\"ses_kid\"}],\"cursor\":{\"next\":\"def\"}}")
+            """
+            {"data":[{"id":"ses_late","parentID":"ses_kid","model":{"id":"kimi-k2","providerID":""}},
+            {"id":"ses_new","model":{"id":""}}],"cursor":{"next":"def"}}
+            """)
         script.answer("GET /api/session?limit=1000&cursor=def", "{\"data\":[],\"cursor\":{\"next\":\"def\"}}")
         let found = try await script.rewinder.children()
         #expect(
@@ -635,6 +639,13 @@ struct OpencodeAPITests {
                 AgentChild(id: "ses_late", parent: "ses_kid", kind: nil, startedAt: nil),
             ])
         #expect(script.asked.count == 3)
+        let record = try await script.rewinder.record()
+        #expect(
+            record.settings == [
+                "ses_root": AgentSetting(model: "opencode-go/deepseek-v4.1-flash", effort: "max"),
+                "ses_late": AgentSetting(model: "kimi-k2", effort: nil),
+            ],
+            "a session is named with the model opencode names over ACP, provider first, and one that ran on nothing yet with none")
     }
 
     @Test("what opencode refuses with is said in its own words")

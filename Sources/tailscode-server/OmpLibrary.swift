@@ -26,6 +26,10 @@ actor OmpLibrary: AgentLibrary {
     /// The session each conversation goes on in, by the conversation's id, where that is not
     /// the session the conversation began as.
     private var movedTo: [String: String] = [:]
+    /// What each conversation ran on when it was last read whole. A listing reads only the top
+    /// of a transcript, which says what the conversation began on; a whole reading knows where
+    /// it ended up.
+    private var readSettings: [String: AgentSetting] = [:]
     private let predecessor: Predecessor?
     private var takeover: OmpTakeover
     private var inherited = AgentInheritance()
@@ -78,7 +82,7 @@ actor OmpLibrary: AgentLibrary {
             guard !takeover.hidden.contains(id) else { return nil }
             return AgentSessionRow(
                 id: id, directory: copy.shelved.opening.directory, title: title(of: id, copy.shelved.opening),
-                updatedAt: copy.moved)
+                updatedAt: copy.moved, setting: readSettings[id] ?? copy.shelved.opening.setting)
         }.sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
         return AgentSessionPage(rows: rows, nextCursor: nil)
     }
@@ -137,8 +141,10 @@ actor OmpLibrary: AgentLibrary {
     func transcript(of row: AgentConversations.Row) async -> AgentTranscript? {
         guard let path = paths[row.id] else { return nil }
         let reading = OmpTranscript.read(atPath: path)
+        if let setting = reading.opening.setting { readSettings[row.id] = setting }
         return AgentTranscript(
-            messages: reading.messages, title: title(of: row.id, reading.opening), model: reading.opening.model)
+            messages: reading.messages, title: title(of: row.id, reading.opening), model: reading.opening.model,
+            effort: reading.opening.thinkingLevel)
     }
 
     func delete(_ id: String) async -> Bool { false }

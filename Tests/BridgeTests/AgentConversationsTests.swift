@@ -115,7 +115,9 @@ private var threeChats: [String: [String: Any]] {
 private struct ScriptedFamily: AgentFamily {
     let found: [AgentChild]
 
-    func children() async throws -> [AgentChild] { found }
+    var settings: [String: AgentSetting] = [:]
+
+    func record() async throws -> AgentRecord { AgentRecord(children: found, settings: settings) }
 }
 
 @Suite("An agent's own conversations", .serialized)
@@ -181,6 +183,50 @@ struct AgentConversationsTests {
         #expect(
             await machine.conversations.subagents(of: "lib-c", running: false).isEmpty,
             "a subagent's session deleted elsewhere is gone here too")
+        await machine.cleanUp()
+    }
+
+    @Test("A conversation nobody opened here is listed with the model and the thinking level its agent's own record names, and a look at the newest page keeps them")
+    func listsWhatAConversationRunsOn() async throws {
+        let machine = try await LibraryMachine(threeChats)
+        let record = ScriptedFamily(
+            found: [],
+            settings: [
+                "lib-a": AgentSetting(model: "door/deepseek-v4.1-flash", effort: "max"),
+                "lib-b": AgentSetting(model: "door/kimi-k2", effort: nil),
+            ])
+        await machine.conversations.use { _ in record }
+        await machine.conversations.refresh(newestOnly: false)
+        func listed() async -> [String: SessionSummary] {
+            let rows = await machine.conversations.summaries(excluding: [], hidden: [])
+            return Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+        }
+        var rows = await listed()
+        #expect(rows["lib-a"]?.model == "library/door/deepseek-v4.1-flash" && rows["lib-a"]?.effort == "max")
+        #expect(rows["lib-b"]?.model == "library/door/kimi-k2" && rows["lib-b"]?.effort == "")
+        #expect(rows["lib-c"]?.model == "library/default", "a session its agent's record says nothing of names no model")
+
+        await machine.conversations.use { _ in ScriptedFamily(found: []) }
+        try machine.continueElsewhere("lib-a", said: "again", answer: "sure", at: "2026-12-05T10:00:00.000Z")
+        await machine.conversations.refresh(newestOnly: true)
+        rows = await listed()
+        #expect(rows["lib-a"]?.model == "library/door/deepseek-v4.1-flash" && rows["lib-a"]?.effort == "max")
+
+        let opened = try #require(await machine.conversations.conversation("lib-a"))
+        #expect(opened.model == "library/door/deepseek-v4.1-flash" && opened.effort == "max")
+        await machine.cleanUp()
+    }
+
+    @Test("A conversation whose agent keeps no record of what it runs on is listed with the model it was opened on, as the opened conversation is")
+    func listsTheModelAConversationWasOpenedOn() async throws {
+        let machine = try await LibraryMachine(threeChats)
+        await machine.conversations.refresh(newestOnly: false)
+        let opened = try #require(await machine.conversations.conversation("lib-a"))
+        #expect(opened.model == "library/fast")
+        await machine.conversations.refresh(newestOnly: false)
+        let rows = await machine.conversations.summaries(excluding: [], hidden: [])
+        #expect(rows.first { $0.id == "lib-a" }?.model == "library/fast")
+        #expect(rows.first { $0.id == "lib-b" }?.model == "library/default")
         await machine.cleanUp()
     }
 

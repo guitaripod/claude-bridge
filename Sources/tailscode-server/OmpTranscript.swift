@@ -139,6 +139,15 @@ enum OmpTranscript {
         var began: Date?
         var firstSaid: String?
         var model: String?
+        /// The thinking level the session was last set to, in Oh My Pi's word for it.
+        var thinkingLevel: String?
+
+        /// What the session runs on, nil while the transcript has said neither.
+        var setting: AgentSetting? {
+            guard model != nil || thinkingLevel != nil else { return nil }
+            return AgentSetting(model: model, effort: thinkingLevel)
+        }
+
         /// The session whose conversation this file carries on. Oh My Pi moves a conversation
         /// to a new file, under a new id, when another of its processes holds the old one.
         var continues: String?
@@ -207,6 +216,8 @@ enum OmpTranscript {
             }
         case "model_change":
             if let model = row.text("model"), !model.isEmpty { opening.model = model }
+        case "thinking_level_change":
+            if let level = row.text("thinkingLevel"), !level.isEmpty { opening.thinkingLevel = level }
         case "message":
             guard opening.firstSaid == nil, let message = row.object("message"),
                 message.text("role") == "user"

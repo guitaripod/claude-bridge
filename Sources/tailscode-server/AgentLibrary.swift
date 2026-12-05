@@ -6,6 +6,8 @@ struct AgentSessionRow: Sendable, Equatable {
     var directory: String?
     var title: String?
     var updatedAt: Date?
+    /// What the conversation runs on, for a library that knows without opening it.
+    var setting: AgentSetting? = nil
 }
 
 struct AgentSessionPage: Sendable, Equatable {
@@ -20,6 +22,8 @@ struct AgentTranscript: Sendable, Equatable {
     var title: String?
     /// The model the agent has the conversation set to, when it said.
     var model: String?
+    /// The thinking level it has the conversation set to, when it said.
+    var effort: String? = nil
 }
 
 /// What a server that hosted an agent before this bridge did kept about the agent's

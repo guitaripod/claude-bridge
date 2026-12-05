@@ -61,7 +61,8 @@ actor AcpLibrary: AgentLibrary {
                 Self.keepAttachment(mime: mime, data: data, in: directory, session: row.id)
             }
             return AgentTranscript(
-                messages: outcome.messages, title: outcome.title, model: replay.facts.currentModel)
+                messages: outcome.messages, title: outcome.title, model: replay.facts.currentModel,
+                effort: replay.facts.currentEffort)
         } catch {
             return nil
         }

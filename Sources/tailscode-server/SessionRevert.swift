@@ -77,12 +77,33 @@ struct AgentChild: Sendable, Equatable {
     var startedAt: Date?
 }
 
-/// What an agent that gives every subagent a session of its own lends the bridge: which of the
-/// sessions it lists are those. To the agent each is a conversation like any other; to a person
-/// it is what one of their conversations did, so it is kept off their list and read under the
-/// conversation that started it.
+/// What a session runs on, as the agent's own record says it.
+struct AgentSetting: Sendable, Equatable {
+    /// The model, named as the agent names it where it offers its models (`opencode-go/kimi-k2`).
+    var model: String?
+    /// The thinking level, in the agent's own word for it.
+    var effort: String?
+}
+
+/// What an agent's own record says of the sessions it lists, beyond what its list says over ACP.
+struct AgentRecord: Sendable, Equatable {
+    /// The sessions it started for subagents.
+    var children: [AgentChild] = []
+    /// What each session runs on, by the session's id.
+    var settings: [String: AgentSetting] = [:]
+}
+
+/// What an agent that keeps a record of its own sessions lends the bridge. Which of the sessions
+/// it lists it started for a subagent: to the agent each is a conversation like any other; to a
+/// person it is what one of their conversations did, so it is kept off their list and read under
+/// the conversation that started it. And what each session runs on, which no list over ACP says,
+/// so a conversation nobody has opened here is still listed with its model.
 protocol AgentFamily: Sendable {
-    func children() async throws -> [AgentChild]
+    func record() async throws -> AgentRecord
+}
+
+extension AgentFamily {
+    func children() async throws -> [AgentChild] { try await record().children }
 }
 
 /// Finds, in an agent's own record, the message of the person's that this bridge holds under a

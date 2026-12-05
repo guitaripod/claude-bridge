@@ -25,6 +25,15 @@ actor AgentConversations {
         var directory: String?
         var title: String?
         var updatedAt: Date
+        /// What the conversation runs on, as far as anything said: its library when it listed
+        /// the conversation, the agent's own record, or its history the last time it was read.
+        var setting: AgentSetting? = nil
+    }
+
+    /// What an agent's own record says of its sessions, by session.
+    private struct Family {
+        var children: [String: AgentChild] = [:]
+        var settings: [String: AgentSetting] = [:]
     }
 
     /// A session an agent started for a subagent of a conversation: listed by the agent like a
@@ -43,6 +52,14 @@ actor AgentConversations {
         var title: String?
         /// The model the agent has the conversation set to, when it said.
         var model: String?
+        /// The thinking level it has the conversation set to, when it said.
+        var effort: String? = nil
+
+        /// What the conversation runs on: what its row was listed with, and where that is
+        /// silent, what the agent said when this history was read.
+        var setting: AgentSetting {
+            AgentSetting(model: row.setting?.model ?? model, effort: row.setting?.effort ?? effort)
+        }
     }
 
     private let agents: AgentService
@@ -187,7 +204,8 @@ actor AgentConversations {
     static func summary(_ row: Row, named name: String? = nil) -> SessionSummary {
         SessionSummary(
             id: row.id, title: row.title ?? name ?? Self.untitled, directory: row.directory,
-            model: "\(row.agent)/\(AgentService.defaultModelID)", effort: "",
+            model: "\(row.agent)/\(row.setting?.model ?? AgentService.defaultModelID)",
+            effort: row.setting?.effort ?? "",
             createdAt: row.updatedAt, updatedAt: row.updatedAt, agent: row.agent,
             agentName: row.agentName, imported: true)
     }
@@ -201,10 +219,12 @@ actor AgentConversations {
 
     static func session(_ history: History) -> Session {
         let row = history.row
+        let setting = history.setting
         var session = Session(
             id: row.id, title: history.title ?? row.title ?? Self.untitled,
             directory: row.directory, claudeSessionID: nil,
-            model: "\(row.agent)/\(history.model ?? AgentService.defaultModelID)", effort: "",
+            model: "\(row.agent)/\(setting.model ?? AgentService.defaultModelID)",
+            effort: setting.effort ?? "",
             createdAt: history.messages.first?.createdAt ?? row.updatedAt, updatedAt: row.updatedAt,
             messages: history.messages, lastCostUSD: nil, lastTokens: nil, pendingFork: nil)
         session.agent = row.agent
@@ -223,12 +243,27 @@ actor AgentConversations {
         guard let row = rows[id] else { return nil }
         if let held = histories[id], held.row.updatedAt >= row.updatedAt { return held }
         guard let transcript = await libraries[row.agent]?.transcript(of: row) else { return nil }
-        let current = rows[id] ?? row
+        let current = keepSetting(of: transcript, for: rows[id] ?? row)
         let title = transcript.title ?? current.title ?? name(current, from: transcript.messages)
         let history = History(
-            row: current, messages: transcript.messages, title: title, model: transcript.model)
+            row: current, messages: transcript.messages, title: title, model: transcript.model,
+            effort: transcript.effort)
         remember(history)
         return history
+    }
+
+    /// Keeps what a reading said the conversation runs on with its row, where nothing listed
+    /// the row with that: the list then names the model a conversation was opened on, as the
+    /// opened conversation does. Answers the row as it stands.
+    private func keepSetting(of transcript: AgentTranscript, for row: Row) -> Row {
+        guard rows[row.id] != nil, transcript.model != nil || transcript.effort != nil else { return row }
+        var kept = row
+        kept.setting = AgentSetting(
+            model: row.setting?.model ?? transcript.model, effort: row.setting?.effort ?? transcript.effort)
+        guard kept != row else { return row }
+        rows[row.id] = kept
+        onChange?()
+        return kept
     }
 
     private func remember(_ history: History) {
@@ -331,17 +366,20 @@ actor AgentConversations {
         var cursor: String?
         var pages = 0
         var complete = false
-        var family: [String: AgentChild]? = whole ? await children(of: agent) : nil
+        var family: Family? = whole ? await record(of: agent) : nil
         do {
             repeat {
                 let page = try await library.page(after: cursor)
                 if family == nil, page.rows.contains(where: { isUnplaced($0.id) }) {
-                    family = await children(of: agent)
+                    family = await record(of: agent)
                 }
                 var news = false
                 for listed in page.rows {
                     seen.insert(listed.id)
-                    if take(listed, from: agent, child: family?[listed.id]) { news = true }
+                    let said = family?.settings[listed.id]
+                    if take(listed, from: agent, child: family?.children[listed.id], setting: said) {
+                        news = true
+                    }
                 }
                 if news { changed = true }
                 cursor = page.nextCursor
@@ -374,18 +412,21 @@ actor AgentConversations {
     /// A listed session nobody has placed yet, as a person's conversation or as a subagent's.
     private func isUnplaced(_ id: String) -> Bool { rows[id] == nil && subagents[id] == nil }
 
-    /// The sessions the agent's own record says it started for subagents, by id. Empty for an
-    /// agent that keeps no such record, and when it could not be asked: a session is then a
-    /// conversation, as it was before anybody asked.
-    private func children(of agent: HostedAgent) async -> [String: AgentChild] {
+    /// What the agent's own record says of its sessions: which it started for subagents, and
+    /// what each runs on. Empty for an agent that keeps no such record, and when it could not be
+    /// asked: a session is then a conversation, as it was before anybody asked, and runs on
+    /// whatever was last heard of it.
+    private func record(of agent: HostedAgent) async -> Family {
         let family: (any AgentFamily)?
         if let familySource {
             family = await familySource(agent.id)
         } else {
             family = await agents.rewinder(for: agent.id) as? any AgentFamily
         }
-        let found = (try? await family?.children()) ?? []
-        return Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let record = (try? await family?.record()) ?? AgentRecord()
+        return Family(
+            children: Dictionary(record.children.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
+            settings: record.settings)
     }
 
     /// Keeps what the library says an earlier server knew, and hands on the marks when they
@@ -401,13 +442,18 @@ actor AgentConversations {
     /// Records one listed conversation and answers whether that told the bridge anything. A
     /// conversation the agent dates no change for keeps the date it was first seen with.
     /// A session the agent started for a subagent is kept apart, and taken off the list when it
-    /// stood there before the agent's record was read.
-    private func take(_ listed: AgentSessionRow, from agent: HostedAgent, child: AgentChild?) -> Bool {
+    /// stood there before the agent's record was read. What it runs on is what its library
+    /// listed it with, else what the agent's record says, else what was last heard of it: a look
+    /// at the newest page reads no record, and must not forget what the last one said.
+    private func take(
+        _ listed: AgentSessionRow, from agent: HostedAgent, child: AgentChild?, setting: AgentSetting?
+    ) -> Bool {
         if let directory = listed.directory, Self.same(directory, agents.probePath) { return false }
-        let held = rows[listed.id]?.updatedAt ?? subagents[listed.id]?.row.updatedAt
+        let held = rows[listed.id] ?? subagents[listed.id]?.row
         let row = Row(
             id: listed.id, agent: agent.id, agentName: agent.name, directory: listed.directory,
-            title: listed.title, updatedAt: listed.updatedAt ?? held ?? Date())
+            title: listed.title, updatedAt: listed.updatedAt ?? held?.updatedAt ?? Date(),
+            setting: listed.setting ?? setting ?? held?.setting)
         if let child {
             subagents[listed.id] = Subagent(
                 row: row, parent: child.parent, kind: child.kind, startedAt: child.startedAt)

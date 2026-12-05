@@ -134,6 +134,36 @@ struct OmpLibraryTests {
         #expect(page.rows.last?.updatedAt == date("2026-11-20T10:01:00.000Z"))
     }
 
+    @Test("A chat is listed with the model and the thinking level its transcript opens on, and with the ones it ended up on once it was read whole")
+    func listsWhatAChatRunsOn() async throws {
+        let shelf = try OmpShelf()
+        defer { shelf.cleanUp() }
+        let file = try shelf.write(oneChat, name: "2026-11-20T10-00-00-000Z_omp-1")
+        let library = OmpLibrary(root: shelf.root.path)
+        let listed = try #require(try await library.page(after: nil).rows.first)
+        #expect(listed.setting == AgentSetting(model: "local/small", effort: "high"))
+        for number in 0..<60 {
+            try shelf.append(asked("fill-\(number)", "more", at: "2026-12-04T09:00:00.000Z"), to: file)
+        }
+        try shelf.append(
+            ["type": "model_change", "id": "m2", "model": "local/large", "timestamp": "2026-12-04T09:01:00.000Z"],
+            to: file)
+        try shelf.append(
+            [
+                "type": "thinking_level_change", "id": "l2", "thinkingLevel": "xhigh",
+                "timestamp": "2026-12-04T09:01:00.000Z",
+            ], to: file)
+        #expect(try await library.page(after: nil).rows.first?.setting?.model == "local/small")
+        let row = AgentConversations.Row(
+            id: listed.id, agent: "omp", agentName: "Oh My Pi", directory: listed.directory, title: nil,
+            updatedAt: Date())
+        let transcript = await library.transcript(of: row)
+        #expect(transcript?.model == "local/large" && transcript?.effort == "xhigh")
+        #expect(
+            try await library.page(after: nil).rows.first?.setting
+                == AgentSetting(model: "local/large", effort: "xhigh"))
+    }
+
     @Test("The agent signing a transcript as it stops moves no chat, and a new turn does")
     func exitRecordsMoveNothing() async throws {
         let shelf = try OmpShelf()

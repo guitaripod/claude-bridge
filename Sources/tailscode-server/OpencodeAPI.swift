@@ -80,10 +80,10 @@ struct OpencodeAPI: AgentRewinder, AgentTitler, AgentFamily {
         _ = try await said("PATCH", "/api/session/\(sessionID)", try JSONEncoder().encode(["title": title]))
     }
 
-    /// Every session opencode started for a subagent. Its list is read to the end: a page that
-    /// brings nothing is the end, whatever cursor came with it.
-    func children() async throws -> [AgentChild] {
-        var found: [AgentChild] = []
+    /// Every session opencode started for a subagent, and what each of its sessions runs on. Its
+    /// list is read to the end: a page that brings nothing is the end, whatever cursor came with it.
+    func record() async throws -> AgentRecord {
+        var found = AgentRecord()
         var cursor: String?
         for _ in 0..<Self.pageLimit {
             var query = URLComponents()
@@ -92,7 +92,10 @@ struct OpencodeAPI: AgentRewinder, AgentTitler, AgentFamily {
                 + (cursor.map { [URLQueryItem(name: "cursor", value: $0)] } ?? [])
             let page: Envelope<[Listed]> = try await answer(
                 "GET", "/api/session?\(query.percentEncodedQuery ?? "")", nil)
-            found += page.data.compactMap(\.child)
+            found.children += page.data.compactMap(\.child)
+            for listed in page.data {
+                if let setting = listed.setting { found.settings[listed.id] = setting }
+            }
             guard !page.data.isEmpty, let next = page.cursor?.next else { break }
             cursor = next
         }
@@ -184,16 +187,32 @@ struct OpencodeAPI: AgentRewinder, AgentTitler, AgentFamily {
         var revert: Revert?
     }
 
-    /// A session as opencode lists it, of which only its place in a family is read.
+    /// A session as opencode lists it, of which its place in a family and what it runs on are read.
     struct Listed: Decodable {
         struct Time: Decodable {
             var created: Double?
+        }
+
+        struct Model: Decodable {
+            var id: String?
+            var providerID: String?
+            var variant: String?
         }
 
         var id: String
         var parentID: String?
         var agent: String?
         var time: Time?
+        var model: Model?
+
+        /// The model spelled the way opencode names it over ACP, provider first, and the variant
+        /// the session is set to. Nil for a session that has not run on anything yet.
+        var setting: AgentSetting? {
+            guard let name = model?.id, !name.isEmpty else { return nil }
+            let provider = model?.providerID.flatMap { $0.isEmpty ? nil : $0 }
+            let variant = model?.variant.flatMap { $0.isEmpty ? nil : $0 }
+            return AgentSetting(model: provider.map { "\($0)/\(name)" } ?? name, effort: variant)
+        }
 
         var child: AgentChild? {
             guard let parentID, !parentID.isEmpty else { return nil }

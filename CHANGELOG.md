@@ -4,6 +4,10 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.52.2 — 2026-12-05
+
+- A chat with opencode or Oh My Pi is listed with the model and the thinking level it runs on. Until now every such chat that nobody had opened through this server was listed as running on "default", so a list of hundreds of chats named no model at all. opencode's chats are read from its own record of its sessions, Oh My Pi's from the transcripts it writes, and a chat with any other agent keeps the model it was opened on.
+
 ## 1.52.1 — 2026-12-05
 
 - `~/.claude-bridge/bin/claude-bridge` keeps working on a machine that moved to tailscode-server: the old program name stays as a link to the new one, so `~/.claude-bridge/bin/claude-bridge pair`, the line the installer used to print for showing the code again, still shows it. 1.52.0 took the old name away; a machine it already moved gets the link back the first time 1.52.1 starts.
