@@ -16,14 +16,19 @@
 # Needs podman without root, the network (the 1.51.0 release comes from GitHub) and a dist/ built
 # on this machine. The container has no privileges on the machine it runs on, and must never be
 # given any: a privileged container running systemd sends every device of its host through udev
-# again, which ends the desktop session of whoever is sitting at it. Inside, the install belongs
-# to root, the one user whose own service manager such a container can run. The prepared image is
-# kept between runs; `podman rmi localhost/tailscode-rename-base` removes it.
+# again, which ends the desktop session of whoever is sitting at it. scripts/host-guard.sh holds
+# the script to that: every container line goes through its `podman`, which refuses root and
+# anything of the host's handed in, and the run fails if the session on the machine's seat is not
+# the one it started beside. Inside, the install belongs to root, the one user whose own service
+# manager such a container can run. The prepared image is kept between runs;
+# `podman rmi localhost/tailscode-rename-base` removes it.
 
 # shellcheck disable=SC2016
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$ROOT/scripts/host-guard.sh"
+host_guard_begin
 TAKES_BACK=""
 DIST="$ROOT/dist"
 for argument in "$@"; do
@@ -48,7 +53,10 @@ VERSION="$(sed -n 's/^## \([0-9][0-9.]*\).*/\1/p' "$ROOT/CHANGELOG.md" | head -1
   exit 2
 }
 
-cleanup() { podman rm -f "$NAME" >/dev/null 2>&1 || true; }
+cleanup() {
+  podman rm -f "$NAME" >/dev/null 2>&1 || true
+  host_guard_end || exit 1
+}
 trap cleanup EXIT
 
 pass() { PASSED=$(( PASSED + 1 )); printf 'ok    %s\n' "$1"; }
@@ -110,7 +118,6 @@ session() {
 
 boot() {
   prepare || { echo "the container image could not be prepared"; exit 1; }
-  [ "$(id -u)" -ne 0 ] || { echo "run this as yourself, not as root: the container must have no privileges"; exit 2; }
   podman run -d --name "$NAME" --systemd=always "$PREPARED" /sbin/init >/dev/null || exit 1
   session || { echo "no user session in the container"; exit 1; }
 }

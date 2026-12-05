@@ -183,7 +183,10 @@ The move of an install from its former name is also run for real, from the 1.51.
 `dist/` packed here, on a service manager that is not a stand-in: `scripts/test-rename.sh` on
 systemd in a rootless podman container, and `scripts/test-rename-mac.sh user@host` on launchd on
 a throwaway Mac reached over ssh. `--takes-it-back` gives either a server that cannot start under
-the new name and checks that the machine ends where it began.
+the new name and checks that the machine ends where it began. The container never gets anything
+of the machine it runs on: `scripts/host-guard.sh` refuses root, docker and every line that hands
+a container the host's devices, and fails a run that did not leave the desktop session as it found
+it (`scripts/test-host-guard.sh` proves the guard with no container at all).
 
 The bridge depends on CodingAgentKit's `PairingKit` product for the link format and the QR
 encoder. `Package.swift` takes a sibling working copy (`../CodingAgentKit`) when there is one and
