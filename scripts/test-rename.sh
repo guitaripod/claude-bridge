@@ -91,14 +91,17 @@ answers='curl -fsS --max-time 3 -u claude:'"$PASSWORD"' http://127.0.0.1:'"$PORT
 serves() { printf 'curl -fsS --max-time 5 -u claude:%s "http://127.0.0.1:%s/update?check=false" | grep -q "\\"version\\":\\"%s\\""' "$PASSWORD" "$PORT" "$1"; }
 
 # The image with what the machine needs besides systemd: python for the stand-in release server
-# and the classic D-Bus daemon, which starts in a container where dbus-broker does not.
+# and the classic D-Bus daemon, which starts in a container where dbus-broker does not. Nothing in
+# it looks at hardware: udev and the consoles are masked, since the container has no devices.
 prepare() {
   podman image exists "$PREPARED" && return 0
   podman run --name "$NAME-prepare" "$IMAGE" bash -c '
     pacman -Syu --noconfirm python >/dev/null 2>&1 &&
     pacman -Rdd --noconfirm dbus-broker-units >/dev/null 2>&1 &&
     pacman -S --noconfirm dbus-daemon-units >/dev/null 2>&1 &&
-    systemctl mask systemd-firstboot.service systemd-homed.service systemd-resolved.service >/dev/null 2>&1
+    systemctl mask systemd-firstboot.service systemd-homed.service systemd-resolved.service \
+      systemd-udevd.service systemd-udevd-control.socket systemd-udevd-kernel.socket \
+      systemd-udev-trigger.service getty.target console-getty.service >/dev/null 2>&1
     ' >/dev/null 2>&1 && podman commit "$NAME-prepare" "$PREPARED" >/dev/null 2>&1
   podman rm -f "$NAME-prepare" >/dev/null 2>&1
   podman image exists "$PREPARED"
