@@ -98,7 +98,7 @@ struct InstallMove: Sendable {
                 throw Failure(reason: "the server did not come up under \(serviceName(to))")
             }
             retireFormerService()
-            removeFormerProgram()
+            linkFormerProgram()
             return .moved
         } catch {
             for step in undo.reversed() { step() }
@@ -193,13 +193,24 @@ struct InstallMove: Sendable {
         if manager != .systemd, exists(built) { try? copy(built, to: built) }
     }
 
-    /// The program under its former name goes once the server runs without it. A runner that
-    /// still starts it, written by somebody in a way this move could not follow, keeps it, and the
-    /// installer keeps putting the program there for that runner.
-    private func removeFormerProgram() {
-        let former = "bin/\(from.program)"
-        guard let runner = read("\(ownFolder)/run.sh"), !runner.contains(former) else { return }
-        try? FileManager.default.removeItem(atPath: "\(ownFolder)/\(former)")
+    /// The program's former name stays, as a link to the program, once the server runs without
+    /// the file: `~/.claude-bridge/bin/claude-bridge pair` is the line every installer before
+    /// the rename printed, and it goes on working through the folder's link and this one. A
+    /// runner that still starts the former program, written by somebody in a way this move could
+    /// not follow, keeps the file itself, and the installer keeps putting the program there.
+    private func linkFormerProgram() {
+        let former = "\(ownFolder)/bin/\(from.program)"
+        guard exists("\(ownFolder)/bin/\(to.program)"), !isLink(former),
+            let runner = read("\(ownFolder)/run.sh"), !runner.contains("bin/\(from.program)")
+        else { return }
+        try? FileManager.default.removeItem(atPath: former)
+        try? FileManager.default.createSymbolicLink(atPath: former, withDestinationPath: to.program)
+    }
+
+    /// Gives an install that 1.52.0 moved the link that version did not leave.
+    func keepFormerProgramPath() {
+        guard folderIsMoved, isLink(formerFolder) else { return }
+        linkFormerProgram()
     }
 
     /// Writes a copy of a program in one step, signed on a Mac before it appears. The copy is a
@@ -429,6 +440,10 @@ struct InstallMove: Sendable {
 
     private func exists(_ path: String) -> Bool {
         FileManager.default.fileExists(atPath: path)
+    }
+
+    private func isLink(_ path: String) -> Bool {
+        (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) != nil
     }
 
     private func isRealDirectory(_ path: String) -> Bool {

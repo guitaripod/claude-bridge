@@ -86,6 +86,7 @@ fi
 user 'rm -rf ~/release && mkdir -p ~/release'
 scp -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "$DIST"/*darwin-arm64* "$DIST/CHANGELOG-$VERSION.md" "$HOST:release/"
 user "printf '%s\n' '$VERSION' > ~/release/latest.txt; nohup python3 -m http.server 8099 --bind 127.0.0.1 --directory ~/release >/dev/null 2>&1 &"
+eventually 120 "curl -fsS --max-time 3 http://127.0.0.1:8099/latest.txt" || { echo "the release this test serves on that Mac never answered"; exit 1; }
 user 'sed -i "" "s|\"base\":\"[^\"]*\"|\"base\":\"http://127.0.0.1:8099\"|" ~/.claude-bridge/install.json && launchctl kickstart -k gui/$(id -u)/com.guitaripod.claude-bridge'
 eventually 60 "$answers"
 eventually 60 "curl -fsS --max-time 10 -u claude:$PASSWORD 'http://127.0.0.1:$PORT/update?check=now' | grep -q '\"latestVersion\":\"$VERSION\"'"
@@ -103,7 +104,7 @@ if [ -z "$TAKES_BACK" ]; then
   check "moved: the folder is the server's own and the former path is a link to it" \
     'test -L ~/.claude-bridge && test "$(readlink ~/.claude-bridge)" = "$HOME/.tailscode-server" && test "$(cat ~/.claude-bridge/keepsake.txt)" = kept'
   check "moved: the program carries its own name, answers to it, and is signed under the new agent's name" \
-    "test \"\$(~/.tailscode-server/bin/tailscode-server --version)\" = 'tailscode-server $VERSION' && test ! -e ~/.tailscode-server/bin/claude-bridge && codesign -dv ~/.tailscode-server/bin/tailscode-server 2>&1 | grep -q 'Identifier=$OWN' && codesign --verify ~/.tailscode-server/bin/tailscode-server"
+    "test \"\$(~/.tailscode-server/bin/tailscode-server --version)\" = 'tailscode-server $VERSION' && test -L ~/.tailscode-server/bin/claude-bridge && ~/.claude-bridge/bin/claude-bridge pair --link-only --any-host | grep -q '^tailscode://connect' && codesign -dv ~/.tailscode-server/bin/tailscode-server 2>&1 | grep -q 'Identifier=$OWN' && codesign --verify ~/.tailscode-server/bin/tailscode-server"
   check "moved: the runner starts the program by its new name from the new folder, and is still the installer's own" \
     'grep -Fxq "exec \"$HOME/.tailscode-server/bin/tailscode-server\"" ~/.tailscode-server/run.sh && test "$(shasum -a 256 ~/.tailscode-server/run.sh | cut -d" " -f1)" = "$(cat ~/.tailscode-server/run.sh.sha)"'
   check "moved: the settings name the new folder" \
@@ -121,7 +122,7 @@ if [ -z "$TAKES_BACK" ]; then
   user "BRIDGE_STATE_DIR=\$HOME/.tailscode-server BRIDGE_RELEASE_BASE=http://127.0.0.1:8099 bash ~/.tailscode-server/install.sh --update" >/dev/null 2>&1
   eventually 60 "$answers"
   check "moved: its kept installer updates it in place under its own name, signed as before" \
-    "$(runs "$OWN") && $(serves "$VERSION") && test ! -e ~/.tailscode-server/bin/claude-bridge && grep -Fq 'downloading the latest tailscode-server' ~/.tailscode-server/update.log && ! $(loaded "$FORMER") && codesign -dv ~/.tailscode-server/bin/tailscode-server 2>&1 | grep -q 'Identifier=$OWN'"
+    "$(runs "$OWN") && $(serves "$VERSION") && test -L ~/.tailscode-server/bin/claude-bridge && grep -Fq 'downloading the latest tailscode-server' ~/.tailscode-server/update.log && ! $(loaded "$FORMER") && codesign -dv ~/.tailscode-server/bin/tailscode-server 2>&1 | grep -q 'Identifier=$OWN'"
 else
   eventually 720 'grep -q "\"attempts\":3" ~/.claude-bridge/move.json && ! grep -q "\"pid\"" ~/.claude-bridge/move.json' ||
     flunk "the move did not give up in twelve minutes"

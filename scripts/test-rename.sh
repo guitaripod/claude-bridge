@@ -42,7 +42,7 @@ PORT=4098
 PASSED=0
 FAILED=0
 
-VERSION="$(cat "$DIST/latest.txt" 2>/dev/null || sed -n 's/^## \([0-9][0-9.]*\).*/\1/p' "$ROOT/CHANGELOG.md" | head -1)"
+VERSION="$(sed -n 's/^## \([0-9][0-9.]*\).*/\1/p' "$ROOT/CHANGELOG.md" | head -1)"
 [ -f "$DIST/claude-bridge-$VERSION-linux-$(uname -m).tar.gz" ] || {
   printf 'no release %s for this machine in %s; run scripts/package-release.sh first\n' "$VERSION" "$DIST" >&2
   exit 2
@@ -131,6 +131,7 @@ fi
 podman cp "$DIST" "$NAME:/srv/release" >/dev/null
 root "printf '%s\n' '$VERSION' > /srv/release/latest.txt; chmod -R a+rX /srv/release"
 user 'systemd-run --user --quiet --unit fake-release python3 -m http.server 8099 --bind 127.0.0.1 --directory /srv/release'
+eventually 120 "curl -fsS --max-time 3 http://127.0.0.1:8099/latest.txt" || { echo "the release this test serves in the container never answered"; exit 1; }
 user 'sed -i "s|\"base\":\"[^\"]*\"|\"base\":\"http://127.0.0.1:8099\"|" ~/.claude-bridge/install.json && systemctl --user restart claude-bridge.service'
 eventually 60 "$answers"
 eventually 60 "curl -fsS --max-time 10 -u claude:$PASSWORD 'http://127.0.0.1:$PORT/update?check=now' | grep -q '\"latestVersion\":\"$VERSION\"'"
@@ -148,8 +149,8 @@ if [ -z "$TAKES_BACK" ]; then
     "! systemctl --user is-active claude-bridge.service && ! systemctl --user is-enabled claude-bridge.service && test ! -e ~/.config/systemd/user/claude-bridge.service"
   check "moved: the folder is the server's own and the former path is a link to it" \
     'test -L ~/.claude-bridge && test "$(readlink ~/.claude-bridge)" = "$HOME/.tailscode-server" && test "$(cat ~/.claude-bridge/keepsake.txt)" = kept'
-  check "moved: the program carries its own name and answers to it" \
-    "test \"\$(~/.tailscode-server/bin/tailscode-server --version)\" = 'tailscode-server $VERSION' && test ! -e ~/.tailscode-server/bin/claude-bridge"
+  check "moved: the program carries its own name, answers to it, and still shows the code by the path it used to have" \
+    "test \"\$(~/.tailscode-server/bin/tailscode-server --version)\" = 'tailscode-server $VERSION' && test -L ~/.tailscode-server/bin/claude-bridge && ~/.claude-bridge/bin/claude-bridge pair --link-only --any-host | grep -q '^tailscode://connect'"
   check "moved: the runner starts the program by its new name from the new folder, and is still the installer's own" \
     'grep -Fxq "exec \"$HOME/.tailscode-server/bin/tailscode-server\"" ~/.tailscode-server/run.sh && test "$(sha256sum ~/.tailscode-server/run.sh | cut -d" " -f1)" = "$(cat ~/.tailscode-server/run.sh.sha)"'
   check "moved: the settings name the new folder" \
@@ -172,7 +173,7 @@ if [ -z "$TAKES_BACK" ]; then
   user "BRIDGE_STATE_DIR=\$HOME/.tailscode-server BRIDGE_RELEASE_BASE=http://127.0.0.1:8099 bash ~/.tailscode-server/install.sh --update" >/dev/null 2>&1
   eventually 60 "$answers"
   check "moved: its kept installer updates it in place under its own name" \
-    "systemctl --user is-active tailscode-server.service && $(serves "$VERSION") && test ! -e ~/.tailscode-server/bin/claude-bridge && grep -Fq 'downloading the latest tailscode-server' ~/.tailscode-server/update.log && test ! -e ~/.config/systemd/user/claude-bridge.service"
+    "systemctl --user is-active tailscode-server.service && $(serves "$VERSION") && test -L ~/.tailscode-server/bin/claude-bridge && grep -Fq 'downloading the latest tailscode-server' ~/.tailscode-server/update.log && test ! -e ~/.config/systemd/user/claude-bridge.service"
 
   podman restart "$NAME" >/dev/null
   session

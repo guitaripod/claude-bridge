@@ -198,7 +198,10 @@ enum InstallMoveHandOver {
         let move = InstallMove.machine(home: home)
         let service = ownService()
         if service == move.serviceName(move.to) {
-            if InstallMoveJournal.read(move)?.isInFlight() != true { move.sweepFormerService() }
+            if InstallMoveJournal.read(move)?.isInFlight() != true {
+                move.sweepFormerService()
+                move.keepFormerProgramPath()
+            }
             return
         }
         guard service == move.serviceName(move.from), await isQuiet(move) else { return }

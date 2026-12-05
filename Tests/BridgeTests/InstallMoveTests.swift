@@ -108,8 +108,10 @@ struct FormerHome {
 
     func exists(_ file: String) -> Bool { FileManager.default.fileExists(atPath: file) }
 
-    func isLink(_ file: String) -> Bool {
-        (try? FileManager.default.destinationOfSymbolicLink(atPath: file)) != nil
+    func isLink(_ file: String) -> Bool { linkTarget(file) != nil }
+
+    func linkTarget(_ file: String) -> String? {
+        try? FileManager.default.destinationOfSymbolicLink(atPath: file)
     }
 
     var runner: String {
@@ -208,7 +210,8 @@ struct InstallMoveTests {
         #expect(home.isLink(home.former))
         #expect(home.read("\(home.former)/sessions.json") == "{}")
         #expect(home.exists("\(home.own)/bin/tailscode-server"))
-        #expect(!home.exists("\(home.own)/bin/claude-bridge"))
+        #expect(home.linkTarget("\(home.own)/bin/claude-bridge") == "tailscode-server")
+        #expect(home.read("\(home.former)/bin/claude-bridge") == home.read("\(home.own)/bin/tailscode-server"))
         let runner = try #require(home.read("\(home.own)/run.sh"))
         #expect(runner.contains("exec \"\(home.own)/bin/tailscode-server\""))
         #expect(runner.contains("export BRIDGE_STATE_DIR=\"\(home.own)\""))
@@ -267,7 +270,7 @@ struct InstallMoveTests {
             services.commands.contains(
                 "codesign --force --sign - --identifier com.guitaripod.tailscode-server --requirements =designated => identifier \"com.guitaripod.tailscode-server\" \(home.own)/bin/.tailscode-server.new"))
         #expect(home.exists("\(home.own)/bin/tailscode-server"))
-        #expect(!home.exists("\(home.own)/bin/claude-bridge"))
+        #expect(home.linkTarget("\(home.own)/bin/claude-bridge") == "tailscode-server")
         #expect(!home.exists("\(home.own)/bin/.tailscode-server.new"))
     }
 
@@ -424,6 +427,28 @@ struct InstallMoveTests {
         #expect(!home.exists(home.ownPlist))
         #expect(!home.exists(home.own))
         #expect(services.running == ["com.guitaripod.claude-bridge"])
+    }
+
+    @Test("an install 1.52.0 moved is given the former program's path as a link, and a new install is given nothing")
+    func linksTheFormerProgramAfterwards() async throws {
+        let home = try FormerHome()
+        defer { home.remove() }
+        try home.install()
+        try home.systemdUnit()
+        let services = MoveServices(home: home.path, up: ["claude-bridge.service"], enabled: ["claude-bridge.service"])
+        let move = home.move(.systemd, services)
+        #expect(await move.move() == .moved)
+        try FileManager.default.removeItem(atPath: "\(home.own)/bin/claude-bridge")
+
+        move.keepFormerProgramPath()
+        #expect(home.linkTarget("\(home.own)/bin/claude-bridge") == "tailscode-server")
+        move.keepFormerProgramPath()
+        #expect(home.linkTarget("\(home.own)/bin/claude-bridge") == "tailscode-server")
+
+        try FileManager.default.removeItem(atPath: "\(home.own)/bin/claude-bridge")
+        try FileManager.default.removeItem(atPath: home.former)
+        move.keepFormerProgramPath()
+        #expect(!home.exists("\(home.own)/bin/claude-bridge"))
     }
 
     @Test("a move a power cut ended after the folder went is finished by the next one")

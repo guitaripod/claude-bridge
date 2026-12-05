@@ -4,6 +4,10 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.52.1 — 2026-12-05
+
+- `~/.claude-bridge/bin/claude-bridge` keeps working on a machine that moved to tailscode-server: the old program name stays as a link to the new one, so `~/.claude-bridge/bin/claude-bridge pair`, the line the installer used to print for showing the code again, still shows it. 1.52.0 took the old name away; a machine it already moved gets the link back the first time 1.52.1 starts.
+
 ## 1.52.0 — 2026-12-05
 
 - claude-bridge is now tailscode-server. It hosts Claude Code, opencode, Oh My Pi and every other agent for Tailscode, so it carries the app's name. A machine that updates moves itself the first time it starts: the folder becomes `~/.tailscode-server`, the program `tailscode-server`, and the service `tailscode-server.service` on Linux or `com.guitaripod.tailscode-server` on a Mac. Your chats, settings, password and address stay as they are, and `~/.claude-bridge` stays as a link, so a path you wrote down keeps working. If the server does not come up under its new name, everything is put back as it was and the next update tries again. Drop-ins you added beside the systemd unit move with it, a service you wrote yourself is left alone, and the settings keep their `BRIDGE_` names. Anything of yours that names the service (`systemctl --user restart claude-bridge`) needs the new name.
