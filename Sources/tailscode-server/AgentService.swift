@@ -791,18 +791,19 @@ actor AgentService {
         }
         guard let distribution = AgentRecipes.recipe(id)?.fallback ?? registry.first(where: { $0.id == id })?.distribution
         else { return nil }
+        let source = isUsedHere(id) ? "found" : "available"
         switch distribution {
         case .npx(let package, let args, let env):
             let npx = CommandLocator.find("npx", home: home) ?? "npx"
             return Invocation(
                 executable: npx, prefix: ["-y", package], acpArgs: args, environment: env, runtime: "node",
-                source: "available")
+                source: source)
         case .uvx(let package, let command, let args, let env):
             let uvx = CommandLocator.find("uvx", home: home) ?? "uvx"
             let prefix = command.map { ["--from", package, $0] } ?? [package]
             return Invocation(
                 executable: uvx, prefix: prefix, acpArgs: args, environment: env, runtime: "uv",
-                source: "available")
+                source: source)
         case .binary:
             return nil
         }
@@ -830,6 +831,13 @@ actor AgentService {
             return path
         }
         return nil
+    }
+
+    /// Whether the person already uses this agent on this machine in a copy that speaks no ACP
+    /// itself. It is theirs as much as a copy that does, so the machine's list names it as found
+    /// and runs it through the adapter the bridge fetches.
+    private func isUsedHere(_ id: String) -> Bool {
+        AgentRecipes.recipe(id)?.signs.contains { CommandLocator.find($0, home: home) != nil } ?? false
     }
 
     /// Asks every command a recipe with a first ACP version names for its version, once per copy:
@@ -870,14 +878,15 @@ actor AgentService {
 
     private func keySpecs(_ id: String) -> [AgentKeySpec] { AgentRecipes.recipe(id)?.keys ?? [] }
 
-    /// Every agent the machine's list shows: what was added, what is on PATH, and the agents this
+    /// Every agent the machine's list shows: what was added, what is on PATH in a copy that speaks
+    /// ACP or one an adapter speaks for, and the agents this
     /// bridge can run or fetch itself that are worth naming up front: the featured ones, and any
     /// recipe the registry does not carry, whose install press would otherwise be nowhere.
     private func listedIDs() -> [String] {
         var ids = ledger.added
         for recipe in AgentRecipes.all where !ids.contains(recipe.id) {
             let nowhereElse = recipe.featured || !registry.contains(where: { $0.id == recipe.id })
-            if foundCommand(recipe.id) != nil {
+            if foundCommand(recipe.id) != nil || isUsedHere(recipe.id) {
                 ids.append(recipe.id)
             } else if let runtime = recipe.fallback?.runtime, hasRuntime(runtime), nowhereElse {
                 ids.append(recipe.id)

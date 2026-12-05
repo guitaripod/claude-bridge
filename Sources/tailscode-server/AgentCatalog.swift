@@ -41,6 +41,9 @@ struct AgentRecipe: Sendable {
     /// Commands that, found on PATH, are this agent already installed — the person's own copy,
     /// signed in the way they signed it in.
     var commands: [String]
+    /// Commands that, found on PATH, say the person already uses this agent, though that copy
+    /// speaks no ACP itself and the adapter in `fallback` speaks for it: `codex` for Codex.
+    var signs: [String] = []
     /// What the found command is run with, for an agent the registry does not describe.
     var args: [String]
     var fallback: AgentDistribution?
@@ -280,7 +283,7 @@ enum AgentRecipes {
                     url: "https://aistudio.google.com/apikey")
             ]),
         AgentRecipe(
-            id: "codex-acp", name: "Codex", commands: ["codex-acp"], args: [],
+            id: "codex-acp", name: "Codex", commands: ["codex-acp"], signs: ["codex"], args: [],
             fallback: .npx(package: "@agentclientprotocol/codex-acp", args: [], env: [:]),
             keys: [
                 AgentKeySpec(

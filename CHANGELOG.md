@@ -4,6 +4,10 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.52.3 — 2026-12-05
+
+- A machine that has the Codex CLI now says so. Codex speaks to this server through an adapter, and only the adapter was looked for, so a machine where `codex` was installed and signed in listed no Codex at all and a first run on a machine with nothing else ended at "no coding agent yet". `codex` on the PATH now lists Codex as found, the app offers it like any agent it finds, and it runs through the adapter that `npx` fetches.
+
 ## 1.52.2 — 2026-12-05
 
 - A chat with opencode or Oh My Pi is listed with the model and the thinking level it runs on. Until now every such chat that nobody had opened through this server was listed as running on "default", so a list of hundreds of chats named no model at all. opencode's chats are read from its own record of its sessions, Oh My Pi's from the transcripts it writes, and a chat with any other agent keeps the model it was opened on.
