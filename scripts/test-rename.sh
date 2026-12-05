@@ -117,7 +117,7 @@ boot() {
 
 boot
 
-user "curl -fsSL https://raw.githubusercontent.com/guitaripod/claude-bridge/$FROM/install.sh | BRIDGE_PASSWORD=$PASSWORD bash" >/dev/null 2>&1
+user "curl -fsSL https://raw.githubusercontent.com/guitaripod/tailscode-server/$FROM/install.sh | BRIDGE_RELEASE_BASE=https://github.com/guitaripod/tailscode-server/releases/download/$FROM BRIDGE_PASSWORD=$PASSWORD bash" >/dev/null 2>&1
 eventually 60 "$answers"
 check "a $FROM machine: installed by its own installer, serving as claude-bridge.service" \
   "systemctl --user is-active claude-bridge.service && $(serves "$FROM") && test -x ~/.claude-bridge/bin/claude-bridge && test ! -e ~/.tailscode-server"

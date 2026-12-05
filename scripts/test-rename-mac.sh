@@ -68,7 +68,7 @@ loaded() { printf 'launchctl print gui/$(id -u)/%s >/dev/null 2>&1' "$1"; }
 user 'launchctl print gui/$(id -u) >/dev/null 2>&1' || { echo "nobody is logged in at that Mac's desktop, so it has no launch agents"; exit 1; }
 user 'test ! -e ~/.claude-bridge && test ! -e ~/.tailscode-server' || { echo "that Mac already has an install; this is for a throwaway machine"; exit 1; }
 
-user "curl -fsSL https://raw.githubusercontent.com/guitaripod/claude-bridge/$FROM/install.sh | BRIDGE_PASSWORD=$PASSWORD bash" >/dev/null 2>&1
+user "curl -fsSL https://raw.githubusercontent.com/guitaripod/tailscode-server/$FROM/install.sh | BRIDGE_RELEASE_BASE=https://github.com/guitaripod/tailscode-server/releases/download/$FROM BRIDGE_PASSWORD=$PASSWORD bash" >/dev/null 2>&1
 eventually 60 "$answers"
 check "a $FROM Mac: installed by its own installer, serving as $FORMER" \
   "$(runs "$FORMER") && $(serves "$FROM") && test -x ~/.claude-bridge/bin/claude-bridge && test ! -e ~/.tailscode-server"
