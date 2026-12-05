@@ -236,6 +236,11 @@ struct BridgeStatus: Encodable {
     /// the session and its stream as `permissions`, and answered at
     /// `POST /sessions/:id/permissions/:ask`.
     var permissions = 1
+    /// Protocol version of the former servers (`/former-servers`): this bridge says what the
+    /// services of `opencode serve` and omp-bridge are doing on its machine, turns one off once
+    /// its agent's chats are here, and hands its password to a device that proves it held a
+    /// former server's (`POST /pairing/former`).
+    var formerServers = 1
     /// Whether Claude Code is on this machine. Where it is not, `model` names what the first
     /// ready agent runs, and a client offers none of Claude's models and asks for no sign-in.
     /// A bridge that does not say is one that takes Claude Code to be there.

@@ -264,6 +264,12 @@ struct AccessMiddleware: RouterMiddleware {
         return request.uri.queryParameters.get("ticket").map { String($0) }
     }
 
+    /// The one route a device asks before it holds this bridge's password. It decides for itself
+    /// who is answered (``FormerPairing``).
+    static func isAskedBeforeSignIn(_ request: Request) -> Bool {
+        request.method == .post && request.uri.path == FormerPairing.path
+    }
+
     /// Compares every byte whatever the first difference, so how long a wrong password takes to
     /// refuse says nothing about how much of it was right.
     static func matches(_ supplied: String?, _ expected: String) -> Bool {
@@ -282,6 +288,7 @@ struct AccessMiddleware: RouterMiddleware {
         next: (Request, Context) async throws -> Response
     ) async throws -> Response {
         var context = context
+        if Self.isAskedBeforeSignIn(request) { return try await next(request, context) }
         if let expected, Self.matches(request.headers[.authorization], expected) {
             context.access = .password
             return try await next(request, context)

@@ -4,6 +4,11 @@ Each release in a line or two per change, written for the person deciding whethe
 app reads this file from the project's head, so what it shows as new is exactly what is listed
 here above the version a machine is running.
 
+## 1.51.0 — 2026-12-05
+
+- One server is left running on a machine that moved here. Once Tailscode has moved opencode's or Oh My Pi's chats onto this bridge, it asks the bridge to turn the agent's old server off, and the bridge stops `opencode serve` or omp-bridge and keeps it from starting again. A server in the middle of a turn is not cut off: the bridge asks it first, leaves it up while it is busy, and turns it off by itself as soon as the turn is over, across a restart of its own too. Nothing is deleted: the service files, the settings and omp-bridge's state stay, and enabling the service again brings it back. An opencode service nothing says was set up for Tailscode is left alone, and the bridge refuses while it does not host the agent itself.
+- A second phone or computer gets in without a trip to the machine. Where this bridge wants a password a device does not hold, the device can prove itself with the password it already holds for the old server on that machine, and is given the bridge's. A wrong password is refused, and five wrong tries close that door for ten minutes.
+
 ## 1.50.0 — 2026-12-04
 
 - The subagents opencode starts stay inside the chat that started them. opencode keeps every subagent as a session of its own and lists them next to your chats, so two thirds of a busy machine's opencode list was not chats at all. They are off the list now, and the chat that started one shows it as a subagent: what it was asked, whether it is still at work, and its own messages when you open it.

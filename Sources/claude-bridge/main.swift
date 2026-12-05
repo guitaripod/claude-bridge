@@ -222,6 +222,16 @@ let scheduler = Scheduler(
 await scheduler.start()
 registerMachineRoutes(
     router, agents: agentService, conversations: agentConversations, scheduler: scheduler)
+let formerServers = FormerServerDesk.machine(home: home)
+let formerRetirement = FormerServerRetirement(
+    desk: formerServers, pulse: .machine(desk: formerServers),
+    file: stateDirectory.appendingPathComponent("former-servers.json")
+) { agent in
+    await agentService.report().agents.contains { $0.id == agent && $0.added && $0.state == "ready" }
+}
+await formerRetirement.resume()
+registerFormerServerRoutes(
+    router, retirement: formerRetirement, pairing: FormerPairing(password: password, desk: formerServers))
 let expertStore = ExpertStore(
     root: stateDirectory.appendingPathComponent("experts"), store: store, claudePath: claudePath)
 await expertStore.observe { Task { await hub.publish(.machine(topic: "experts")) } }
